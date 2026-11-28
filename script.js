@@ -283,7 +283,7 @@ let currentOutreachTrendYear = new Date().getFullYear();
 let currentOutreachTrendData = null;
 let currentBloodKpiData = null;
 let currentTrcRareData = null;
-const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-134-trc-reason-history";
+const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-135-reason-admin";
 const DASHBOARD_CACHE_KEY = `minimumStock.${APP_VERSION}.dashboard.summary`;
 const MOBILE_CACHE_KEY = `minimumStock.${APP_VERSION}.mobile.latest`;
 const EXPIRY_CACHE_KEY = `minimumStock.${APP_VERSION}.expiry.latest`;
@@ -3165,6 +3165,7 @@ const APP_PAGE_ROUTES = {
   install: '#/install',
   admin: '#/users',
   'admin-add': '#/users/add',
+  'admin-reasons': '#/admin/reasons',
   audit: '#/audit'
 };
 
@@ -3179,6 +3180,7 @@ const APP_ROUTE_ALIASES = new Map([
   ['trc-required', 'trc-rare'], ['trc-rare', 'trc-rare'],
   ['install', 'install'],
   ['users', 'admin'], ['users/add', 'admin-add'], ['add-user', 'admin-add'],
+  ['admin/reasons', 'admin-reasons'],
   ['audit', 'audit'], ['audit-log', 'audit']
 ]);
 
@@ -3214,7 +3216,7 @@ function navigateToPageRoute(page, btn = null) {
 }
 
 function isAdminRoutePage(page) {
-  return ['admin', 'admin-add', 'audit'].includes(page);
+  return ['admin', 'admin-add', 'audit', 'admin-reasons'].includes(page);
 }
 
 function handleAppHashRoute(force = false) {
@@ -6208,7 +6210,7 @@ function downloadBloodKpiExecutivePng() {
 // v2.9.131: classification follows LIS receipt history; normal decisions are persisted server-side.
 let trcClassTab = 'pending', trcClassSearch = '', trcClassFrom = '', trcClassTo = '', trcClassProduct = '', trcClassGroup = '', trcClassPage = 1;
 let trcClassSelected = new Set(), trcClassEditing = -1, trcClassBusy = false, trcClassLoadSeq = 0;
-const TRC_CLASS_PAGE_SIZE = 50;
+const TRC_CLASS_PAGE_SIZE = 20;
 function trcClassKey(row) { return JSON.stringify([row.bagKey,row.productKey]); }
 function trcClassPending(row) { return ['pending','conflict'].includes(row.classification); }
 function trcClassInRange(row, from, to) {
@@ -6224,13 +6226,13 @@ function trcClassClearSelection(){trcClassSelected.clear();trcClassEditing=-1;tr
 function trcClassSetTab(tab){if(trcClassBusy)return;trcClassTab=tab;trcClassClearSelection();renderTrcRarePage(currentTrcRareData);}
 function trcClassApplyFilters(event){event?.preventDefault();if(trcClassBusy)return;const f=document.getElementById('trcClassFilters');if(!f)return;const v=f.elements; if(v.from.value&&v.to.value&&v.from.value>v.to.value){showModal('error','ช่วงวันที่ไม่ถูกต้อง','วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');return;}trcClassSearch=v.search.value.trim();trcClassFrom=v.from.value;trcClassTo=v.to.value;trcClassProduct=v.product.value;trcClassGroup=v.group.value;trcClassClearSelection();renderTrcRarePage(currentTrcRareData);}
 function trcClassResetFilters(){if(trcClassBusy)return;trcClassSearch=trcClassFrom=trcClassTo=trcClassProduct=trcClassGroup='';trcClassClearSelection();renderTrcRarePage(currentTrcRareData);}
-function trcClassPageChange(delta){if(trcClassBusy)return;trcClassPage+=delta;trcClassEditing=-1;renderTrcRarePage(currentTrcRareData);}
+function trcClassPageChange(delta){if(trcClassBusy)return;trcClassPage+=delta;trcClassEditing=-1;renderTrcRarePage(currentTrcRareData);document.querySelector("#trcRareDashboard .trc-list-head")?.scrollIntoView({block:"start"});}
 function trcClassToggle(idx,checked){if(trcClassBusy)return;const r=currentTrcRareData?.rows[idx];if(!r||r.classification!=='pending')return;const k=trcClassKey(r);if(checked)trcClassSelected.add(k);else trcClassSelected.delete(k);renderTrcRarePage(currentTrcRareData);}
 function trcClassSelectPage(checked){if(trcClassBusy)return;const page=trcClassTabRows(currentTrcRareData).slice((trcClassPage-1)*TRC_CLASS_PAGE_SIZE,trcClassPage*TRC_CLASS_PAGE_SIZE);for(const r of page){if(r.classification!=='pending')continue; if(checked)trcClassSelected.add(trcClassKey(r));else trcClassSelected.delete(trcClassKey(r));}renderTrcRarePage(currentTrcRareData);}
 // v2.9.134: reuse server-loaded active registry notes, not browser form history.
 const TRC_REASON_DEFAULTS = ['Rh Negative','Rare','Ag-matched','จำเป็นทางคลินิก'];
 function trcClassReasonKey(value){return String(value??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('th');}
-function trcClassReasonChoices(data,query=''){
+function trcClassRawReasonChoices(data){
  const counts=new Map();
  const add=value=>{if(typeof value!=='string')return;const text=value.trim();if(!text||text.length>500)return;const key=trcClassReasonKey(text);const old=counts.get(key);if(old)old.count++;else counts.set(key,{text,count:1});};
  // Matched decisions use the current confirmed snapshot (including fast-save changes).
@@ -6238,15 +6240,59 @@ function trcClassReasonChoices(data,query=''){
  // Existing active registry notes outside the eligible LIS cohort are also reusable.
  for(const r of data?.legacyUnmatched||[])add(r.note);
  for(const text of TRC_REASON_DEFAULTS){const key=trcClassReasonKey(text);if(!counts.has(key))counts.set(key,{text,count:0});}
- const q=trcClassReasonKey(query);
- return [...counts.values()].filter(r=>!q||trcClassReasonKey(r.text).includes(q)).sort((a,b)=>b.count-a.count||a.text.localeCompare(b.text,'th'));
+ return [...counts.values()];
+}
+function trcClassReasonChoices(data,query=''){
+ if(!Array.isArray(data?.reasonRules))return [];
+ const rules=new Map(data.reasonRules.map(r=>[r.sourceKey,r]));
+ const counts=new Map();const q=trcClassReasonKey(query);
+ for(const raw of trcClassRawReasonChoices(data)){
+  const key=trcClassReasonKey(raw.text),rule=rules.get(key);
+  if(rule?.mode==='hide')continue;
+  const text=rule?.mode==='rename'?rule.targetText:raw.text;
+  const canonical=trcClassReasonKey(text);if(!canonical)continue;
+  const old=counts.get(canonical),match=!q||canonical.includes(q)||key.includes(q);
+  if(old){old.count+=raw.count;old.match||=match;if(rule?.mode==='rename')old.text=text;}else counts.set(canonical,{text,count:raw.count,match});
+ }
+ return [...counts.values()].filter(r=>r.match).sort((a,b)=>b.count-a.count||a.text.localeCompare(b.text,'th'));
+}
+async function trcFetchReasonRules(){try{return {reasonRules:await MinimumStockBackend.getTrcReasonRules(),reasonRulesError:''};}catch(err){return {reasonRules:null,reasonRulesError:String(err.message||err)};}}
+// v2.9.135 — manage only shared suggestions; never edit the original bag decisions.
+let trcReasonAdminData=null,trcReasonAdminRules=[],trcReasonAdminSeq=0,trcReasonAdminBusy=false,trcReasonAdminQuery='';
+function trcReasonIsAdmin(){const a=window.MinimumStockAuthUI?.getCurrentAccess?.();return a?.active===true&&a?.role==='admin'&&!a?.mustChangePassword;}
+async function loadTrcReasonAdmin(){
+ const box=document.getElementById('trcReasonAdminBody');if(!box||trcReasonAdminBusy)return;
+ const seq=++trcReasonAdminSeq;trcReasonAdminData=null;trcReasonAdminRules=[];box.textContent='กำลังโหลดเหตุผล…';
+ if(!trcReasonIsAdmin()){box.textContent='เฉพาะ Admin';return;}
+ try{const [data,rules]=await Promise.all([MinimumStockBackend.getTrcClassification(),MinimumStockBackend.getTrcReasonRules()]);if(seq!==trcReasonAdminSeq||!trcReasonIsAdmin())return;trcReasonAdminData=data;trcReasonAdminRules=rules;renderTrcReasonAdmin();}
+ catch(err){if(seq===trcReasonAdminSeq)box.textContent='โหลดไม่สำเร็จ · '+String(err.message||err);}
+}
+function renderTrcReasonAdmin(){
+ const box=document.getElementById('trcReasonAdminBody');if(!box)return;box.replaceChildren();if(!trcReasonIsAdmin()||!trcReasonAdminData){box.textContent='ไม่มีสิทธิ์หรือยังไม่มีข้อมูล';return;}
+ const map=new Map(trcClassRawReasonChoices(trcReasonAdminData).map(r=>[trcClassReasonKey(r.text),{...r,key:trcClassReasonKey(r.text)}]));
+ for(const rule of trcReasonAdminRules){if(!map.has(rule.sourceKey))map.set(rule.sourceKey,{key:rule.sourceKey,text:rule.sourceText,count:0});map.get(rule.sourceKey).rule=rule;}
+ const toolbar=document.createElement('div');toolbar.className='trc-admin-tools';const search=document.createElement('input');search.className='form-control';search.type='search';search.placeholder='ค้นหาเหตุผลเดิม / ข้อความแนะนำ';search.setAttribute('aria-label','ค้นหาเหตุผล');search.autocomplete='off';search.value=trcReasonAdminQuery;const stat=document.createElement('span');stat.className='small-muted';toolbar.append(search,stat);box.append(toolbar);
+ const list=document.createElement('div');list.className='trc-admin-list';box.append(list);
+ const renderList=()=>{list.replaceChildren();const q=trcClassReasonKey(search.value);const rows=[...map.values()].filter(r=>!q||trcClassReasonKey(r.text).includes(q)||trcClassReasonKey(r.rule?.targetText).includes(q)).sort((a,b)=>b.count-a.count||a.text.localeCompare(b.text,'th'));stat.textContent=`${rows.length} / ${map.size} ข้อความ`;for(const r of rows){
+ const row=document.createElement('div');row.className='trc-admin-row';const left=document.createElement('div');const label=document.createElement('strong');label.textContent=r.text;const sub=document.createElement('div');sub.className='small-muted';sub.textContent=`เคยใช้ ${r.count} รายการ · ${r.rule?.mode==='hide'?'ซ่อนต้นทาง':r.rule?.mode==='rename'?'ปรับข้อความแล้ว':'ข้อความเดิม'}`;left.append(label,sub);
+ const input=document.createElement('input');input.className='form-control';input.autocomplete='off';input.maxLength=500;input.value=r.rule?.mode==='rename'?r.rule.targetText:r.text;input.setAttribute('aria-label','ข้อความแนะนำใหม่');
+ const actions=document.createElement('div');actions.className='trc-admin-actions';const make=(text,mode,cls)=>{const b=document.createElement('button');b.type='button';b.className='btn '+cls;b.textContent=text;b.addEventListener('click',()=>trcReasonAdminSave(r,mode,input.value));return b;};actions.append(make('บันทึก / รวมคำ','rename','btn-main'),make('ซ่อน','hide','btn-light'));if(r.rule)actions.append(make('คืนค่า','reset','btn-light'));row.append(left,input,actions);list.append(row);
+ }if(!rows.length)list.textContent='ไม่พบเหตุผล';};search.addEventListener('input',()=>{trcReasonAdminQuery=search.value;renderList();});renderList();
+}
+async function trcReasonAdminSave(row,mode,target){
+ if(!trcReasonIsAdmin()||trcReasonAdminBusy)return;target=String(target||'').trim();if(mode==='rename'&&(!target||target.length>500)){showModal('error','กรุณาระบุข้อความแนะนำ','ไม่เกิน 500 ตัวอักษร');return;}
+ trcReasonAdminBusy=true;try{const ok=await showConfirmModal('ยืนยันจัดการเหตุผล',mode==='rename'?'เปลี่ยนข้อความแนะนำเท่านั้น ไม่แก้ประวัติถุงเลือด':mode==='hide'?'ซ่อนข้อความต้นทางจากรายการแนะนำเท่านั้น':'คืนข้อความแนะนำเดิม',{confirmText:'ยืนยัน'});if(!ok)return;
+ const box=document.getElementById('trcReasonAdminBody');box?.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+ const rules=await MinimumStockBackend.saveTrcReasonRule({sourceKey:row.key,sourceText:row.text,mode,targetText:mode==='rename'?target:'',expectedRevision:row.rule?.revision??null});
+ if(!trcReasonIsAdmin())return;trcReasonAdminRules=rules;if(currentTrcRareData)currentTrcRareData={...currentTrcRareData,reasonRules:rules,reasonRulesError:''};renderTrcReasonAdmin();
+ }catch(err){showModal('error','จัดการเหตุผลไม่สำเร็จ',String(err.message||err)+' · กรุณาโหลดใหม่ก่อนลองอีกครั้ง');}finally{trcReasonAdminBusy=false;document.getElementById('trcReasonAdminBody')?.querySelectorAll('button,input').forEach(el=>el.disabled=false);}
 }
 function trcClassHideReasons(input){const form=input?.closest('.trc-reason-editor');const panel=form?.querySelector('.trc-reason-suggestions');if(panel){panel.hidden=true;panel.replaceChildren();}form?.querySelector('.trc-reason-history-toggle')?.setAttribute('aria-expanded','false');}
 function trcClassShowReasons(input,all=false){
  const form=input?.closest('.trc-reason-editor');const panel=form?.querySelector('.trc-reason-suggestions');if(!panel||trcClassBusy)return;
  if(!all&&trcClassReasonKey(input.value).length<2){trcClassHideReasons(input);return;}
  const choices=trcClassReasonChoices(currentTrcRareData,all?'':input.value);panel.replaceChildren();panel.hidden=false;form.querySelector('.trc-reason-history-toggle')?.setAttribute('aria-expanded','true');
- const heading=document.createElement('div');heading.className='trc-reason-suggestion-heading';heading.textContent=choices.length?'เลือกเหตุผลเดิม · ตรวจสอบให้ตรงกับถุงนี้ก่อนบันทึก':'ไม่พบเหตุผลเดิมที่ตรงกัน · พิมพ์เหตุผลใหม่ได้';panel.append(heading);
+ const heading=document.createElement('div');heading.className='trc-reason-suggestion-heading';heading.textContent=!Array.isArray(currentTrcRareData?.reasonRules)?'โหลดรายการเหตุผลที่จัดการไม่ได้ · รีเฟรชหรือติดต่อ Admin · ยังพิมพ์เหตุผลเองได้':choices.length?'เลือกเหตุผลเดิม · ตรวจสอบให้ตรงกับถุงนี้ก่อนบันทึก':'ไม่พบเหตุผลเดิมที่ตรงกัน · พิมพ์เหตุผลใหม่ได้';panel.append(heading);
  for(const choice of choices.slice(0,12)){const btn=document.createElement('button');btn.type='button';btn.className='trc-reason-choice';const text=document.createElement('span');text.textContent=choice.text;const source=document.createElement('small');source.textContent=choice.count?'เคยใช้':'แนะนำ';btn.append(text,source);btn.addEventListener('click',()=>{if(trcClassBusy)return;input.value=choice.text;trcClassHideReasons(input);input.focus();});panel.append(btn);}
  if(choices.length>12){const more=document.createElement('div');more.className='trc-reason-suggestion-heading';more.textContent=`แสดง 12 จาก ${choices.length} เหตุผล · พิมพ์เพื่อค้นหาเพิ่มเติม`;panel.append(more);}
 }
@@ -6258,7 +6304,7 @@ async function loadTrcRarePage(options={}){
   const box=document.getElementById('trcRareDashboard');if(!box)return false;
   const seq=++trcClassLoadSeq;currentTrcRareData=null;
   box.innerHTML='<div class="simple-panel mt-3">กำลังโหลดเลือดแดงกาชาดจากประวัติ LIS...</div>';
-  try{const data=await MinimumStockBackend.getTrcClassification();if(seq!==trcClassLoadSeq)return false;currentTrcRareData={...data, loadedAt:new Date().toISOString()};trcClassSelected.clear();trcClassEditing=-1;renderTrcRarePage(currentTrcRareData);return true;}
+  try{const [data,rules]=await Promise.all([MinimumStockBackend.getTrcClassification(),trcFetchReasonRules()]);if(seq!==trcClassLoadSeq)return false;currentTrcRareData={...data,...rules, loadedAt:new Date().toISOString()};trcClassSelected.clear();trcClassEditing=-1;renderTrcRarePage(currentTrcRareData);return true;}
   catch(err){if(seq!==trcClassLoadSeq)return false;box.innerHTML=`<div class="simple-panel mt-3"><h3>ยังเปิดระบบจำแนกไม่ได้</h3><div class="alert alert-warning">${escapeOutreachHtml(err.message)}</div><button class="btn btn-light" onclick="loadTrcRarePage()">↻ โหลดใหม่</button></div>`;return false;}
 }
 function trcClassSummaryIcon(kind){const paths={all:'<path d="M7 3h8l4 4v14H7z M15 3v5h5M10 12h6M10 16h6"/>',pending:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/>',normal:'<path d="M5 12.5l4 4L19 7"/>',rare:'<path d="M12 3l8 3v6c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6"/>'};return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[kind]}</svg>`;}
@@ -6270,10 +6316,11 @@ function renderTrcRarePage(data){
  const pendingPage=visible.filter(r=>r.classification==='pending');const selected=trcClassSelected.size;
  box.innerHTML=`<div class="trc-rare-shell trc-class-shell" data-tab="${e(trcClassTab)}"><div class="simple-page-head trc-page-head mt-2"><div><h1 class="ui-heading ui-drop">จำแนกเลือดแดงกาชาด</h1><div class="page-subline">ประวัติรับเข้าจาก LIS · ทุกถุงที่เข้าเกณฑ์</div><div class="small-muted">ข้อมูลทั้งทะเบียน ณ ${e(data.loadedAt?formatDisplayDateTime(data.loadedAt):"ไม่ทราบเวลา")} · กดรีเฟรชเพื่อดูผลจากผู้ใช้อื่น</div></div><button type="button" class="trc-refresh-btn ui-action ui-refresh" onclick="loadTrcRarePage()" aria-label="รีเฟรช" title="รีเฟรชข้อมูล LIS"></button></div>
  <div class="trc-class-metrics" role="group" aria-label="เลือกประเภทถุงเลือด (ยอดตามตัวกรอง)">${Object.keys(labels).map(k=>`<button type="button" class="trc-summary-item is-${tones[k]} trc-class-metric ${trcClassTab===k?'is-selected':''}" onclick="trcClassSetTab('${k}')" aria-pressed="${trcClassTab===k}"><span class="trc-summary-icon is-${tones[k]}">${trcClassSummaryIcon(k)}</span><span class="trc-summary-label">${labels[k]}</span><b>${counts[k].toLocaleString()}</b></button>`).join('')}</div>
+ ${data.reasonRulesError?'<div class="alert alert-warning py-2 mt-2">ยังโหลดรายการเหตุผลที่จัดการไม่ได้ · พิมพ์เหตุผลเองได้ · รีเฟรชหรือติดต่อ Admin</div>':''}
  ${Number(data.reviewCount||0)>0?`<div class="alert alert-warning py-2 mt-2">มี ${Number(data.reviewCount).toLocaleString()} แถว TRC ที่ LIS ระบุว่าต้องตรวจสอบ/ไม่นับรวม/ข้อมูลไม่ครบ ต้องตรวจสอบแยกก่อนสรุป KPI</div>`:''}
  <details class="ui-help trc-class-help"><summary>ขอบเขตและเงื่อนไข Routine KPI</summary><div class="ui-help-body">ใช้ประวัติ LIS แหล่งกาชาดไทยที่เข้าเกณฑ์ RBC (รวม LPRC / LDPRC) หนึ่ง Bag No. + ผลิตภัณฑ์ต่อหนึ่งรายการ · เลือดทั่วไปยังนับ Routine · หายาก/จำเป็นต้องมีเหตุผลและบันทึกทะเบียนเดิม · ไม่ใช้เหตุผลสต๊อกทั่วไปไม่พอ · งานค้างไม่ใช่ผล KPI ที่สรุปแล้ว</div></details>
  <div class="simple-panel trc-workspace"><form id="trcClassFilters" class="trc-class-filters" onsubmit="trcClassApplyFilters(event)"><div class="trc-search-bar"><label class="trc-search-field"><span class="trc-sr-only">ค้นหา Bag No. / เหตุผล</span><input name="search" class="form-control" value="${e(trcClassSearch)}" placeholder="ค้นหา Bag No. / ยิงบาร์โค้ด"></label><button class="btn btn-main ui-action ui-search" type="submit">ค้นหา</button><button class="btn btn-light ui-action ui-refresh" type="button" onclick="trcClassResetFilters()">ล้าง</button></div><details class="trc-advanced" ${trcClassFrom||trcClassTo||trcClassProduct||trcClassGroup?'open':''}><summary class="ui-action ui-filter">ตัวกรองเพิ่มเติม ${[trcClassFrom,trcClassTo,trcClassProduct,trcClassGroup].filter(Boolean).length?`<span class="trc-filter-count">${[trcClassFrom,trcClassTo,trcClassProduct,trcClassGroup].filter(Boolean).length}</span>`:''}</summary><div class="trc-advanced-grid"><label>รับเข้าตั้งแต่<input type="date" name="from" class="form-control" value="${e(trcClassFrom)}"></label><label>ถึง<input type="date" name="to" class="form-control" value="${e(trcClassTo)}"></label><label>ผลิตภัณฑ์<select name="product" class="form-select">${opts(all.map(r=>r.productKey),trcClassProduct)}</select></label><label>หมู่เลือด<select name="group" class="form-select">${opts(all.map(r=>r.bloodGroup),trcClassGroup)}</select></label></div></details></form>
- <div class="panel-heading-row trc-list-head"><h3>${labels[trcClassTab]}</h3><span class="small-muted">${list.length?((trcClassPage-1)*TRC_CLASS_PAGE_SIZE+1)+'–'+Math.min(trcClassPage*TRC_CLASS_PAGE_SIZE,list.length):'0'} / ${list.length.toLocaleString()}</span></div>
+ <div class="panel-heading-row trc-list-head"><h3>${labels[trcClassTab]}</h3><div class="trc-top-pager"><button class="btn btn-light" type="button" aria-label="หน้าก่อนหน้า" ${trcClassPage<=1?'disabled':''} onclick="trcClassPageChange(-1)">‹</button><span class="small-muted">${list.length?((trcClassPage-1)*TRC_CLASS_PAGE_SIZE+1)+'–'+Math.min(trcClassPage*TRC_CLASS_PAGE_SIZE,list.length):'0'} / ${list.length.toLocaleString()}</span><button class="btn btn-light" type="button" aria-label="หน้าถัดไป" ${trcClassPage>=pages?'disabled':''} onclick="trcClassPageChange(1)">›</button></div></div>
  ${trcClassTab==='pending'&&pendingPage.length?`<div class="trc-class-bulk"><label><input type="checkbox" onchange="trcClassSelectPage(this.checked)" ${pendingPage.every(r=>trcClassSelected.has(trcClassKey(r)))?'checked':''}> เลือกหน้านี้</label><button class="btn btn-light ui-action ui-check" ${selected===0?'disabled':''} onclick="trcClassSaveSelected()">เลือดทั่วไป (${selected})</button><small>สูงสุด 100 ถุง / ครั้ง</small></div>`:''}
  <div class="trc-rare-list">${visible.length?visible.map(r=>{const i=indices.get(trcClassKey(r));const state=r.classification;return `<div class="trc-rare-row trc-class-row" data-classification="${e(state)}"><div class="trc-class-bagline">${trcClassTab==='pending'&&state==='pending'?`<input type="checkbox" aria-label="เลือก ${e(r.bagNumber)}" ${trcClassSelected.has(trcClassKey(r))?'checked':''} onchange="trcClassToggle(${i},this.checked)">`:''}<span class="trc-abo-tile" aria-hidden="true">${e(r.bloodGroup||"–")}</span><div class="trc-rare-main"><div class="trc-rare-bag">${e(r.bagNumber)}</div><div class="trc-rare-meta"><span>${e(r.productKey)}</span><span>${e(r.bloodGroup||'–')} ${e(r.rh||'')}</span><span>รับ ${e(r.dateStockIn||'ไม่ทราบ')}</span>${Number(r.receiptCount)>1?`<span>พบ ${Number(r.receiptCount)} แถว LIS</span>`:''}</div></div></div><div class="trc-row-status"><span class="trc-match-badge ${state==='pending'?'is-pending':state==='conflict'?'is-warning':'is-ok'}">${state==='conflict'?'ข้อมูลขัดแย้ง':labels[state]}</span>${r.reason?`<div class="small-muted">${e(r.reason)}</div>`:''}</div><div class="trc-row-actions no-print">${state!=='normal'?`<button class="btn btn-light btn-sm ui-action ui-check" onclick="trcClassSaveNormal(${i})">เลือดทั่วไป</button>`:''}<button class="btn btn-main btn-sm ui-action ui-shield" onclick="trcClassOpenReason(${i})">${state==='rare'?'แก้เหตุผล':'หายาก / จำเป็น'}</button></div>${trcClassEditing===i?`<form class="trc-reason-editor" autocomplete="off" onsubmit="trcClassSaveRare(event,${i})"><div class="trc-reason-field"><div class="trc-reason-label"><label for="trcClassReason">เหตุผล</label><button type="button" class="trc-reason-history-toggle" aria-expanded="false" aria-controls="trcClassReasonSuggestions" onclick="trcClassToggleReasons(this)">↺ เหตุผลที่เคยใช้</button></div><input id="trcClassReason" name="reason" class="form-control" autocomplete="off" maxlength="500" value="${e(r.reason||'')}" required placeholder="พิมพ์ค้นหาเหตุผลเดิม หรือระบุเหตุผลใหม่" oninput="trcClassShowReasons(this)" onkeydown="trcClassReasonKeyboard(event)"><div id="trcClassReasonSuggestions" class="trc-reason-suggestions" hidden></div></div><button type="submit" class="btn btn-main btn-sm">บันทึกเหตุผล</button><button type="button" class="btn btn-light btn-sm" onclick="trcClassOpenReason(${i})">ปิด</button></form>`:''}</div>`;}).join(''):`<div class="trc-empty-state"><div class="fw-bold">${trcClassTab==='pending'?'ไม่มีถุงรอจำแนกในช่วงที่เลือก':'ไม่พบรายการ'}</div><div class="small-muted">${trcClassTab==='pending'?'ตรวจสอบคำเตือน LIS / ทะเบียนเดิมก่อนสรุป KPI':'เปลี่ยนตัวกรองเพื่อดูรายการอื่น'}</div></div>`}</div>
  <div class="trc-class-pager mt-3"><button class="btn btn-light" ${trcClassPage<=1?'disabled':''} onclick="trcClassPageChange(-1)">‹ ก่อนหน้า</button><span>หน้า ${trcClassPage} / ${pages}</span><button class="btn btn-light" ${trcClassPage>=pages?'disabled':''} onclick="trcClassPageChange(1)">ถัดไป ›</button></div></div>
@@ -6382,6 +6429,10 @@ if (page === "outreach") {
 
 if (page === "blood-kpi" && !options.skipKpiLoad) {
   loadBloodKpiPage(null, getKpiRouteFromHash());
+}
+
+if (page === "admin-reasons") {
+  loadTrcReasonAdmin();
 }
 
 if (page === "trc-rare") {
