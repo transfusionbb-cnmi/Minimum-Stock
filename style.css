@@ -4487,3 +4487,20 @@ body { font-size:16px; line-height:1.55; }
 #page-admin-reasons .trc-admin-actions .btn{font-size:13px;padding:6px 10px}
 @media screen and (max-width:1100px){#page-admin-reasons .trc-admin-row{grid-template-columns:minmax(0,1fr)}#page-admin-reasons .trc-admin-actions .btn{flex:1}}
 @media screen and (min-width:1101px){#page-admin-reasons .trc-admin-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 225px}#page-admin-reasons .trc-admin-actions{justify-content:flex-end}}
+
+/* v2.9.136: calm, separate save confirmation and audit notice. */
+#page-trc-rare .trc-audit-notice{display:flex;align-items:flex-start;gap:10px;margin:10px 0;padding:11px 14px;border:1px solid #f0dfbd;border-radius:12px;background:#fff9ed;color:#76531b;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#page-trc-rare .trc-audit-notice strong{font-size:14px;font-weight:700}
+#page-trc-rare .trc-audit-notice details{margin-top:5px}
+#page-trc-rare .trc-audit-notice summary{cursor:pointer;font-weight:600}
+#page-trc-rare .trc-feedback-icon{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;border-radius:50%;font-size:19px;font-weight:700;background:#f7ebd2;color:#76531b}
+#page-trc-rare .trc-save-toast{position:fixed;z-index:1050;right:22px;bottom:22px;display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);padding:13px 15px;border:1px solid #c9e7d8;border-radius:15px;background:#fff;color:#155c43;box-shadow:0 10px 32px #163e5925;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#page-trc-rare .trc-save-toast strong{font-size:16px;font-weight:700}
+#page-trc-rare .trc-save-toast .trc-feedback-icon{background:#e5f5ec;color:#16774f}
+#page-trc-rare .trc-toast-close{border:0;background:none;color:#46645c;font-size:23px;line-height:1;padding:8px;cursor:pointer}
+#page-trc-rare .trc-toast-close:focus-visible{outline:2px solid #16774f;border-radius:6px}
+@media(max-width:600px){#page-trc-rare .trc-save-toast{right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 24px)}}
+@media print{#page-trc-rare .trc-save-toast,#page-trc-rare .trc-audit-notice{display:none!important}}
+
+/* v2.9.137 unified audit */
+.audit-quick-dates{display:flex;gap:6px;flex-wrap:wrap}.audit-filter-bar .audit-search{flex:1 1 220px}.audit-filter-bar select{min-height:44px}.audit-source-help{font-size:12px;color:#47677e;margin:0 0 12px}.audit-source-help summary{cursor:pointer}.audit-source-label{font-size:11px;font-weight:500;color:#52738b;margin-inline-start:7px;white-space:nowrap}.audit-detail{overflow-wrap:anywhere}.audit-main{min-width:0}.audit-meta{overflow-wrap:anywhere}

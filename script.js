@@ -283,7 +283,7 @@ let currentOutreachTrendYear = new Date().getFullYear();
 let currentOutreachTrendData = null;
 let currentBloodKpiData = null;
 let currentTrcRareData = null;
-const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-135-reason-admin";
+const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-137-unified-audit";
 const DASHBOARD_CACHE_KEY = `minimumStock.${APP_VERSION}.dashboard.summary`;
 const MOBILE_CACHE_KEY = `minimumStock.${APP_VERSION}.mobile.latest`;
 const EXPIRY_CACHE_KEY = `minimumStock.${APP_VERSION}.expiry.latest`;
@@ -6211,6 +6211,46 @@ function downloadBloodKpiExecutivePng() {
 let trcClassTab = 'pending', trcClassSearch = '', trcClassFrom = '', trcClassTo = '', trcClassProduct = '', trcClassGroup = '', trcClassPage = 1;
 let trcClassSelected = new Set(), trcClassEditing = -1, trcClassBusy = false, trcClassLoadSeq = 0;
 const TRC_CLASS_PAGE_SIZE = 20;
+// v2.9.136: success and secondary audit status are separate. No audit bypass.
+// Session-only, no patient or bag identifiers stored in the notice.
+let trcClassAuditNotice = null;
+let trcClassFeedbackTimer = null;
+let trcClassFeedbackGeneration = 0;
+function clearTrcClassFeedback(){
+ trcClassFeedbackGeneration++;
+ trcClassAuditNotice=null;
+ if(trcClassFeedbackTimer!==null)clearTimeout(trcClassFeedbackTimer);
+ trcClassFeedbackTimer=null;
+ document.querySelectorAll('#trcClassSaveToast,.trc-audit-notice').forEach(el=>el.remove());
+}
+function trcClassRecordAuditWarning(saved){
+ const count=Number(saved?.auditWarnings||0);
+ if(!Number.isSafeInteger(count)||count<=0)return;
+ const raw=String(saved.auditWarningCode||'');
+ const code=/^[A-Z0-9]{5}$/.test(raw)?raw:'';
+ const inactive=code==='P0001'&&String(saved.auditWarningMessage||'').includes('User is inactive or must change password');
+ trcClassAuditNotice={count:(trcClassAuditNotice?.count||0)+count,code,inactive};
+}
+function trcClassAuditNoticeMarkup(){
+ if(!trcClassAuditNotice)return '';
+ const n=trcClassAuditNotice;
+ const admin=trcReasonIsAdmin();
+ return `<aside class="trc-audit-notice no-print" role="status"><span class="trc-feedback-icon" aria-hidden="true">ⓘ</span><div><strong>ประวัติกลางรอตรวจสอบ</strong><div>ผลจำแนกบันทึกแล้ว · ไม่ต้องกดซ้ำ · แจ้งผู้ดูแลระบบ และงดบันทึกจำนวนมากก่อน</div>${admin?`<details><summary>รายละเอียดสำหรับ Admin</summary><div>Audit Log กลางบันทึกไม่สำเร็จ ${n.count.toLocaleString()} รายการในรอบใช้งานนี้ (ไม่ใช่ยอดสะสมทั้งหมด)${n.code?' · SQLSTATE '+n.code:''}${n.inactive?' · User is inactive or must change password':''} · ประวัติจำแนกเฉพาะระบบยังบันทึกอยู่ กรุณาตรวจสอบสิทธิ์ Audit Log กลาง</div></details>`:''}</div></aside>`;
+}
+function trcClassShowSavedFeedback(count,hasAuditWarning){
+ const root=document.getElementById('trcRareDashboard');
+ if(!root)return;
+ if(trcClassFeedbackTimer!==null)clearTimeout(trcClassFeedbackTimer);
+ root.querySelector('#trcClassSaveToast')?.remove();
+ const toast=document.createElement('div');toast.id='trcClassSaveToast';toast.className='trc-save-toast no-print';toast.setAttribute('role','status');toast.setAttribute('aria-live','polite');
+ const icon=document.createElement('span');icon.className='trc-feedback-icon';icon.setAttribute('aria-hidden','true');icon.textContent='✓';
+ const copy=document.createElement('div');const title=document.createElement('strong');title.textContent=`จำแนกสำเร็จ ${count.toLocaleString()} ถุง`;copy.append(title);
+ const detail=document.createElement('div');detail.textContent=hasAuditWarning?'ผลจำแนกบันทึกแล้ว · ประวัติกลางรอตรวจสอบ':'บันทึกผลแล้ว · ไม่ต้องกดซ้ำ';copy.append(detail);
+ const close=document.createElement('button');close.type='button';close.className='trc-toast-close';close.setAttribute('aria-label','ปิดข้อความยืนยัน');close.textContent='×';close.addEventListener('click',()=>{toast.remove();if(trcClassFeedbackTimer!==null)clearTimeout(trcClassFeedbackTimer);trcClassFeedbackTimer=null;});
+ toast.append(icon,copy,close);root.append(toast);
+ trcClassFeedbackTimer=setTimeout(()=>{toast.remove();trcClassFeedbackTimer=null;},5000);
+}
+
 function trcClassKey(row) { return JSON.stringify([row.bagKey,row.productKey]); }
 function trcClassPending(row) { return ['pending','conflict'].includes(row.classification); }
 function trcClassInRange(row, from, to) {
@@ -6316,6 +6356,7 @@ function renderTrcRarePage(data){
  const pendingPage=visible.filter(r=>r.classification==='pending');const selected=trcClassSelected.size;
  box.innerHTML=`<div class="trc-rare-shell trc-class-shell" data-tab="${e(trcClassTab)}"><div class="simple-page-head trc-page-head mt-2"><div><h1 class="ui-heading ui-drop">จำแนกเลือดแดงกาชาด</h1><div class="page-subline">ประวัติรับเข้าจาก LIS · ทุกถุงที่เข้าเกณฑ์</div><div class="small-muted">ข้อมูลทั้งทะเบียน ณ ${e(data.loadedAt?formatDisplayDateTime(data.loadedAt):"ไม่ทราบเวลา")} · กดรีเฟรชเพื่อดูผลจากผู้ใช้อื่น</div></div><button type="button" class="trc-refresh-btn ui-action ui-refresh" onclick="loadTrcRarePage()" aria-label="รีเฟรช" title="รีเฟรชข้อมูล LIS"></button></div>
  <div class="trc-class-metrics" role="group" aria-label="เลือกประเภทถุงเลือด (ยอดตามตัวกรอง)">${Object.keys(labels).map(k=>`<button type="button" class="trc-summary-item is-${tones[k]} trc-class-metric ${trcClassTab===k?'is-selected':''}" onclick="trcClassSetTab('${k}')" aria-pressed="${trcClassTab===k}"><span class="trc-summary-icon is-${tones[k]}">${trcClassSummaryIcon(k)}</span><span class="trc-summary-label">${labels[k]}</span><b>${counts[k].toLocaleString()}</b></button>`).join('')}</div>
+ ${trcClassAuditNoticeMarkup()}
  ${data.reasonRulesError?'<div class="alert alert-warning py-2 mt-2">ยังโหลดรายการเหตุผลที่จัดการไม่ได้ · พิมพ์เหตุผลเองได้ · รีเฟรชหรือติดต่อ Admin</div>':''}
  ${Number(data.reviewCount||0)>0?`<div class="alert alert-warning py-2 mt-2">มี ${Number(data.reviewCount).toLocaleString()} แถว TRC ที่ LIS ระบุว่าต้องตรวจสอบ/ไม่นับรวม/ข้อมูลไม่ครบ ต้องตรวจสอบแยกก่อนสรุป KPI</div>`:''}
  <details class="ui-help trc-class-help"><summary>ขอบเขตและเงื่อนไข Routine KPI</summary><div class="ui-help-body">ใช้ประวัติ LIS แหล่งกาชาดไทยที่เข้าเกณฑ์ RBC (รวม LPRC / LDPRC) หนึ่ง Bag No. + ผลิตภัณฑ์ต่อหนึ่งรายการ · เลือดทั่วไปยังนับ Routine · หายาก/จำเป็นต้องมีเหตุผลและบันทึกทะเบียนเดิม · ไม่ใช้เหตุผลสต๊อกทั่วไปไม่พอ · งานค้างไม่ใช่ผล KPI ที่สรุปแล้ว</div></details>
@@ -6350,18 +6391,26 @@ function trcClassApplyConfirmedSave(data,payload,saved){
 async function trcClassCommit(rows,classification,reason=''){
  if(trcClassBusy||!rows.length)return; if(rows.length>100){showModal('error','เลือกเกิน 100 ถุง','กรุณาแบ่งบันทึกครั้งละไม่เกิน 100 ถุง');return;}
  let committed=false;
+ const feedbackGeneration=trcClassFeedbackGeneration;
  trcClassBusy=true;try{
-  const ok=await showConfirmModal(classification==='normal'?'ยืนยันเลือดทั่วไป':'ยืนยันเลือดหายาก / จำเป็น',`${rows.length} ถุง · ${classification==='normal'?'จะนับตาม Routine KPI เดิม':'เหตุผล: '+reason+' · ใช้ทะเบียน Rare เดิม'}`,{confirmText:'ยืนยัน'});if(!ok)return;
+  const ok=await showConfirmModal(classification==='normal'?'ยืนยันเลือดทั่วไป':'ยืนยันเลือดหายาก / จำเป็น',`${rows.length} ถุง · ${classification==='normal'?'จะนับตาม Routine KPI เดิม':'เหตุผล: '+reason+' · ใช้ทะเบียน Rare เดิม'}`,{confirmText:'ยืนยัน'});if(!ok||feedbackGeneration!==trcClassFeedbackGeneration)return;
+  // Do not leave a previous success toast visible during a new save attempt.
+  document.getElementById('trcClassSaveToast')?.remove();
+  if(trcClassFeedbackTimer!==null)clearTimeout(trcClassFeedbackTimer);
+  trcClassFeedbackTimer=null;
   trcClassSetSaving(true);
   const payload=rows.map(r=>({bagKey:r.bagKey,productKey:r.productKey,expectedClassification:r.classification,expectedReason:r.reason||'',classification,reason}));
   const saved=await MinimumStockBackend.saveTrcClassification(payload);
   committed=true;
   for(const k of ['dependency','trend','analysis','familyRows','trcMinimumReview','insights'])bloodKpiLazyCache[k].clear();
+  if(feedbackGeneration!==trcClassFeedbackGeneration)return;
   currentTrcRareData=trcClassApplyConfirmedSave(currentTrcRareData,payload,saved);
   trcClassSelected.clear();trcClassEditing=-1;
+  trcClassRecordAuditWarning(saved);
   renderTrcRarePage(currentTrcRareData);
-  if(Number(saved?.auditWarnings||0)>0)showModal('error','จำแนกสำเร็จ · Audit Log กลางยังผิดพลาด',`บันทึกผลและประวัติจำแนกแล้ว แต่ Audit Log กลางไม่สำเร็จ ${saved.auditWarnings} รายการ กรุณาแจ้งผู้ดูแลและงดบันทึกจำนวนมากจนกว่าจะแก้สิทธิ์ Audit Log ${saved.auditWarningCode||''} ${saved.auditWarningMessage||''}`);
+  trcClassShowSavedFeedback(saved.saved,Number(saved.auditWarnings||0)>0);
  }catch(err){
+  if(feedbackGeneration!==trcClassFeedbackGeneration)return;
   if(committed){currentTrcRareData=null;const root=document.getElementById('trcRareDashboard');if(root)root.innerHTML='<div class="simple-panel mt-3">บันทึกแล้ว แต่ต้องโหลดข้อมูลใหม่ก่อนทำรายการต่อ <button class="btn btn-light" onclick="loadTrcRarePage()">โหลดใหม่</button></div>';showModal('error','บันทึกแล้ว แต่แสดงผลไม่สำเร็จ','กรุณาโหลดข้อมูลใหม่ ไม่ต้องบันทึกถุงเดิมซ้ำ');}
   else showModal('error','ยังยืนยันผลบันทึกไม่ได้',`${err.message} · กรุณารีเฟรชเพื่อตรวจสอบก่อนลองอีกครั้ง`);
  }finally{trcClassBusy=false;trcClassSetSaving(false);}

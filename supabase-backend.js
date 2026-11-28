@@ -3727,16 +3727,15 @@
     const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(options.limit) || 100)));
     const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
     const endExclusive = new Date(to.getTime() + 24 * 60 * 60 * 1000);
-    const { data, error, count } = await client
-      .from("minimum_stock_audit_logs")
-      .select("id,created_at,user_id,email,action,detail", { count: "exact" })
-      .gte("created_at", from.toISOString())
-      .lt("created_at", endExclusive.toISOString())
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .range(offset, offset + safeLimit - 1);
-    if (error) throw new Error("โหลด Audit Log ไม่สำเร็จ: " + error.message);
-    return { rows: data || [], count: Number(count || 0) };
+    const category = String(options.category || "all");
+    const query = String(options.query || "").trim();
+    if (endExclusive.getTime()-from.getTime()>366*86400000) throw new Error("เลือกช่วงวันที่ไม่เกิน 366 วันต่อครั้ง");
+    const {data,error} = await client.rpc("minimum_stock_audit_unified_v29137", {
+      p_from:from.toISOString(),p_to:endExclusive.toISOString(),p_category:category,p_query:query,p_limit:safeLimit,p_offset:offset
+    });
+    if (error) throw new Error(error.message + " | ตรวจสอบ SQL v2.9.137");
+    if (!Array.isArray(data?.rows) || !Number.isSafeInteger(data.count) || data.count<0) throw new Error("ผล Audit Log ไม่ครบ");
+    return data;
   }
 
 

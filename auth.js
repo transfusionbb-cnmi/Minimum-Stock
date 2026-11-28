@@ -54,8 +54,12 @@
   }
 
   function scrubProtectedData() {
+    if (typeof window.clearTrcClassFeedback === 'function') window.clearTrcClassFeedback();
     auditRequestSeq += 1;
     auditLoadedRows = [];
+    auditLoadedFilter = null;
+    if (el("auditQuery")) el("auditQuery").value="";
+    if (el("auditRangeSummary")) el("auditRangeSummary").textContent="";
     ["topDashboard", "expiryRiskDashboard", "mobilePlanningDashboard", "outreachOutcomeDashboard", "dashboard", "adminUsersList", "adminAuditList", "adminSummary"].forEach(id => {
       const node = el(id);
       if (node) node.innerHTML = "";
@@ -235,7 +239,14 @@
   }
 
   async function applyAccess(access) {
+    const wasAdmin = currentAccess?.role === "admin";
     currentAccess = access || { authenticated: false, active: false, role: "" };
+    if (wasAdmin && (currentAccess.role !== "admin" || !currentAccess.active || currentAccess.mustChangePassword)) {
+      auditRequestSeq++; auditLoadedRows=[]; auditLoadedFilter=null;
+      if (el("adminAuditList")) el("adminAuditList").replaceChildren();
+      if (el("auditRangeSummary")) el("auditRangeSummary").textContent="";
+      if (el("auditQuery")) el("auditQuery").value="";
+    }
     window.MinimumStockAccess = currentAccess;
 
     const authShell = el("authShell");
@@ -469,6 +480,15 @@ minimum.${username}@auth.cnmiblood.com
 
   function auditActionLabel(action) {
     const labels = {
+      TRC_CLASSIFICATION_NORMAL: "จำแนกเป็นเลือดทั่วไป",
+      TRC_CLASSIFICATION_RARE: "จำแนกเป็นเลือดหายาก / จำเป็น",
+      TRC_REASON_RENAME: "แก้ไข / รวมเหตุผลแนะนำ",
+      TRC_REASON_HIDE: "ซ่อนเหตุผลแนะนำ",
+      TRC_REASON_RESET: "คืนค่าเหตุผลแนะนำ",
+      trc_classification_save: "จำแนกเลือด (ประวัติระบบเดิม)",
+      trc_rare_tag_save: "ลงทะเบียนเลือดหายาก (เดิม)",
+      trc_rare_tag_remove: "ยกเลิกทะเบียนเลือดหายาก (เดิม)",
+      monthly_inventory_count_save: "บันทึกยอดสต๊อกสิ้นเดือน",
       LOGIN: "เข้าสู่ระบบ",
       LOGOUT: "ออกจากระบบ",
       ACCOUNT_REGISTER: "เปิดบัญชีกลางครั้งแรก",
@@ -490,6 +510,14 @@ minimum.${username}@auth.cnmiblood.com
 
   function auditDetailText(log) {
     const d = log?.detail || {};
+    if (log.source === "classification" || log.action === "trc_classification_save") {
+      const state = v => ({pending:"รอจำแนก",conflict:"ข้อมูลขัดแย้ง",normal:"เลือดทั่วไป",rare:"หายาก / จำเป็น"}[v] || v || "ไม่ระบุ");
+      return [d.bagNumber,d.productType,`${state(d.previous)} → ${state(d.classification)}`,d.previousReason ? `เหตุผลเดิม: ${d.previousReason}` : "",d.reason ? `เหตุผลใหม่: ${d.reason}` : ""].filter(Boolean).join(" · ");
+    }
+    if (log.source === "reason") return [d.sourceKey,d.before?.target_text ? `เดิม: ${d.before.target_text}` : "",d.after?.target_text ? `ใหม่: ${d.after.target_text}` : ""].filter(Boolean).join(" · ");
+    if (log.action === "trc_rare_tag_save") return [d.bagNumber,d.productType].filter(Boolean).join(" · ");
+    if (log.action === "trc_rare_tag_remove") return `ทะเบียน ${d.id ?? "-"}`;
+    if (log.action === "monthly_inventory_count_save") return [d.monthStart,d.productFamily,d.actualEnding].filter(v=>v!=null).join(" · ");
     if (log.action === "LOGOUT" && d.reason === "desktop_idle_15min") return "ไม่มีการใช้งานบนคอมพิวเตอร์ 15 นาที";
     if (log.action === "LIS_UPLOAD") {
       return `${d.fileName || "ไฟล์ LIS"}${d.upserted != null ? ` · ${Number(d.upserted).toLocaleString()} รายการ` : ""}`;
@@ -626,9 +654,11 @@ minimum.${username}@auth.cnmiblood.com
 
   let auditRequestSeq = 0;
   let auditLoadedRows = [];
+  let auditLoadedFilter = null;
+  function auditDaysAgo(n) {const d=new Date(auditTodayYmd()+"T00:00:00Z");d.setUTCDate(d.getUTCDate()-n);return d.toISOString().slice(0,10);}
 
   async function loadAuditPanel(options = {}) {
-    if (!currentAccess?.authenticated || !currentAccess?.active || currentAccess?.mustChangePassword) return;
+    if (!currentAccess?.authenticated || !currentAccess?.active || currentAccess?.mustChangePassword || currentAccess?.role !== "admin") return;
     const auditBox = el("adminAuditList");
     const fromInput = el("auditDateFrom");
     const toInput = el("auditDateTo");
@@ -636,7 +666,7 @@ minimum.${username}@auth.cnmiblood.com
     const loadMore = el("auditLoadMoreBtn");
     if (!auditBox || !fromInput || !toInput) return;
     const today = auditTodayYmd();
-    if (!fromInput.value) fromInput.value = today;
+    if (!fromInput.value) fromInput.value = auditDaysAgo(6);
     if (!toInput.value) toInput.value = today;
     const dateFrom = fromInput.value;
     const dateTo = toInput.value;
@@ -645,7 +675,9 @@ minimum.${username}@auth.cnmiblood.com
       if (loadMore) loadMore.hidden = true;
       return;
     }
-    const append = options.append === true;
+    const filter = {dateFrom,dateTo,category:el("auditCategory")?.value || "all",query:el("auditQuery")?.value.trim() || ""};
+    const append = options.append === true && auditLoadedFilter === JSON.stringify(filter);
+    auditLoadedFilter = JSON.stringify(filter);
     const requestId = ++auditRequestSeq;
     if (!append) {
       auditLoadedRows = [];
@@ -654,15 +686,15 @@ minimum.${username}@auth.cnmiblood.com
     }
     if (loadMore) { loadMore.disabled = true; loadMore.hidden = true; }
     try {
-      const result = await backend.getAuditLogs({ dateFrom, dateTo, offset: append ? auditLoadedRows.length : 0, limit: 100 });
-      if (requestId !== auditRequestSeq) return;
+      const result = await backend.getAuditLogs({ ...filter, offset: append ? auditLoadedRows.length : 0, limit: 100 });
+      if (requestId !== auditRequestSeq || currentAccess?.role !== "admin" || !currentAccess?.active || currentAccess?.mustChangePassword) return;
       auditLoadedRows = append ? auditLoadedRows.concat(result.rows) : result.rows;
       auditBox.innerHTML = auditLoadedRows.length ? auditLoadedRows.map(log => `
         <div class="audit-row">
           <div class="audit-dot"></div>
           <div class="audit-main">
-            <div class="audit-title">${escapeHtml(auditActionLabel(log.action))}</div>
-            <div class="audit-meta">${escapeHtml(log.email || "-")} · ${escapeHtml(formatDateTime(log.created_at))}</div>
+            <div class="audit-title">${escapeHtml(auditActionLabel(log.action))} <span class="audit-source-label">${escapeHtml(({classification:"จำแนกเลือด",reason:"จัดการเหตุผล",general:"ระบบ"})[log.source] || "ระบบ")}</span></div>
+            <div class="audit-meta">${escapeHtml(log.email || log.user_id || "-")} · ${escapeHtml(formatDateTime(log.created_at))}</div>
             ${auditDetailText(log) ? `<div class="audit-detail">${escapeHtml(auditDetailText(log))}</div>` : ""}
           </div>
         </div>
@@ -671,7 +703,7 @@ minimum.${username}@auth.cnmiblood.com
       if (loadMore) { loadMore.hidden = auditLoadedRows.length >= result.count; loadMore.disabled = false; }
     } catch (err) {
       if (requestId !== auditRequestSeq) return;
-      const message = `โหลด Audit Log ไม่สำเร็จ: ${err.message} · ตรวจว่าได้รัน SQL-v2.9.100-AUDIT-STAFF-READ.sql แล้ว`;
+      const message = `โหลด Audit Log ไม่สำเร็จ: ${err.message} · ตรวจว่าได้รัน SQL v2.9.137 แล้ว`;
       if (append) {
         if (summary) summary.textContent = message;
         if (loadMore) { loadMore.hidden = false; loadMore.disabled = false; }
@@ -909,6 +941,8 @@ minimum.${username}@auth.cnmiblood.com
       if (el("auditDateTo")) el("auditDateTo").value = today;
       loadAuditPanel();
     });
+    for (const [id,days] of [["auditWeekBtn",6],["auditMonthBtn",29]]) el(id)?.addEventListener("click",()=>{el("auditDateFrom").value=auditDaysAgo(days);el("auditDateTo").value=auditTodayYmd();loadAuditPanel();});
+    el("auditQuery")?.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();loadAuditPanel();}});
     el("auditLoadMoreBtn")?.addEventListener("click", () => loadAuditPanel({ append: true }));
   }
 
