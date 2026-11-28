@@ -3094,7 +3094,7 @@
   async function saveTrcClassification(items) {
     if (!isConfigured()) throw new Error("ระบบจำแนกต้องใช้ Supabase");
     const {data,error} = await getClient().rpc("minimum_stock_trc_class_save_v29131", {p_items:items});
-    if (error) throw new Error(error.message);
+    if (error) throw new Error([error.message, error.code && `SQLSTATE: ${error.code}`, error.hint].filter(Boolean).join(" | "));
     if (data?.ok !== true || data.saved !== items.length) throw new Error("ยังยืนยันผลบันทึกไม่ได้ กรุณาโหลดใหม่ก่อนทำซ้ำ");
     clearCachedSnapshotState();
     return data;
