@@ -283,7 +283,7 @@ let currentOutreachTrendYear = new Date().getFullYear();
 let currentOutreachTrendData = null;
 let currentBloodKpiData = null;
 let currentTrcRareData = null;
-const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20260923-v2-9-74-historical-stock-fix";
+const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-128-patient-exclusion";
 const DASHBOARD_CACHE_KEY = `minimumStock.${APP_VERSION}.dashboard.summary`;
 const MOBILE_CACHE_KEY = `minimumStock.${APP_VERSION}.mobile.latest`;
 const EXPIRY_CACHE_KEY = `minimumStock.${APP_VERSION}.expiry.latest`;
@@ -490,11 +490,11 @@ function renderDonationPlanning(data) {
   }
   const table = type => {
     const rows = data.rows.filter(row => row.type === type);
-    const cells = r => `<td class="text-end fw-bold">${r.available}</td><td class="text-end">${r.pending}</td><td class="text-end">${r.patient}</td><td class="text-end donation-total">${r.total}</td>`;
-    const totals = rows.reduce((a,r) => ({ available:a.available+r.available,pending:a.pending+r.pending,patient:a.patient+r.patient,total:a.total+r.total }), {available:0,pending:0,patient:0,total:0});
-    return `<section class="donation-component mb-3"><div class="donation-component-heading"><h2>${type}</h2><span class="small-muted">หน่วย: ถุง</span></div><div class="simple-table-card donation-table-wrap"><table class="table align-middle mb-0 simple-table donation-table" aria-label="${type}"><thead><tr><th scope="col">หมู่เลือด</th><th scope="col" class="text-end">พร้อมใช้จริง</th><th scope="col" class="text-end">รอตรวจ</th><th scope="col" class="text-end">Patient<br>(ไม่นับ)</th><th scope="col" class="text-end donation-total">รวม<br>พร้อมใช้ + รอตรวจ</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${r.bloodGroup}</th>${cells(r)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">รวม</th>${cells(totals)}</tr></tfoot></table></div></section>`;
+    const cells = r => `<td class="text-end">${r.gross}</td><td class="text-end">${r.patient ? "−" + r.patient : "0"}</td><td class="text-end fw-bold">${r.available}</td><td class="text-end">${r.pending}</td><td class="text-end donation-total">${r.total}</td>`;
+    const totals = rows.reduce((a,r) => ({ gross:a.gross+r.gross,available:a.available+r.available,pending:a.pending+r.pending,patient:a.patient+r.patient,total:a.total+r.total }), {gross:0,available:0,pending:0,patient:0,total:0});
+    return `<section class="donation-component mb-3"><div class="donation-component-heading"><h2>${type}</h2><span class="small-muted">หน่วย: ถุง</span></div><div class="simple-table-card donation-table-wrap"><table class="table align-middle mb-0 simple-table donation-table" aria-label="${type}"><thead><tr><th scope="col">หมู่เลือด</th><th scope="col" class="text-end">ก่อนหัก<br>Patient</th><th scope="col" class="text-end">หัก Patient<br>(ไม่นับ)</th><th scope="col" class="text-end">พร้อมใช้จริง</th><th scope="col" class="text-end">รอตรวจ</th><th scope="col" class="text-end donation-total">รวม<br>พร้อมใช้ + รอตรวจ</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${r.bloodGroup}</th>${cells(r)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">รวม</th>${cells(totals)}</tr></tfoot></table></div></section>`;
   };
-  box.innerHTML = header + `${!isToday ? '<div class="attention-strip mb-3"><strong>ยังไม่ใช่ข้อมูลอัปเดตวันนี้</strong><span> กรุณาตรวจสอบเวลา LIS ก่อนใช้วางแผนเจาะ</span></div>' : ''}<div class="simple-panel mb-3"><b>รวมเพื่อวางแผน = พร้อมใช้จริง + รอตรวจ</b><div class="small-muted mt-1">ใช้ดูจำนวนถุงในแต่ละหมู่เลือดเพื่อประกอบการวางแผนบริจาค ไม่ใช่จำนวนพร้อมจ่ายจริง · ไม่รวม Patient, ถุงจอง/ReadyToIssue, LR และถุงย่อยตามเกณฑ์สต๊อกเดิม</div></div>${table("LPRC")}${table("LDPRC")}<div class="small-muted">Patient (ไม่นับ) ใช้เกณฑ์เดียวกับหน้าสต๊อกขั้นต่ำ คือ Available ที่ Location Patient · รอตรวจ คือ In Screening Process / Quarantine ที่ Blood Bank · ยังไม่ได้กำหนดเป้าขั้นต่ำแยกชนิด</div>`;
+  box.innerHTML = header + `${!isToday ? '<div class="attention-strip mb-3"><strong>ยังไม่ใช่ข้อมูลอัปเดตวันนี้</strong><span> กรุณาตรวจสอบเวลา LIS ก่อนใช้วางแผนเจาะ</span></div>' : ''}<div class="simple-panel mb-3"><b>พร้อมใช้จริง = ก่อนหัก Patient − Patient · รวมเพื่อวางแผน = พร้อมใช้จริง + รอตรวจ</b><div class="small-muted mt-1">ใช้ดูจำนวนถุงในแต่ละหมู่เลือดเพื่อประกอบการวางแผนบริจาค ไม่ใช่จำนวนพร้อมจ่ายจริง · ไม่รวม Patient, ถุงจอง/ReadyToIssue, LR และถุงย่อยตามเกณฑ์สต๊อกเดิม</div></div>${table("LPRC")}${table("LDPRC")}<div class="small-muted">ก่อนหัก Patient = ถุง Available ที่ Blood Bank + ถุง Location Patient ในสถานะสต๊อกปัจจุบัน · หัก Patient เพียงครั้งเดียวทุกสถานะสต๊อก · รอตรวจ คือ In Screening Process / Quarantine ที่ Blood Bank · ยังไม่ได้กำหนดเป้าขั้นต่ำแยกชนิด</div>`;
 }
 
 async function loadDonationPlanning() {
@@ -650,6 +650,7 @@ function renderTabContent() {
   const tabContent = document.getElementById("tabContent");
 
   const valueOrDash = (r, field) => r.stockVerified === false || r[field] == null ? "—" : r[field];
+  const patientDeduction = r => { const n = valueOrDash(r, "patientManual"); return typeof n === "number" && n > 0 ? `−${n}` : n; };
   const statusText = r => {
     const level = String(r.alertLevel || "").toLowerCase();
     if (level === "unverified") return "รอยืนยันข้อมูล";
@@ -663,14 +664,15 @@ function renderTabContent() {
   tabContent.innerHTML = `
     <div class="simple-table-card desktop-stock-table">
       <table class="table align-middle mb-0 simple-table">
-        <thead><tr><th>หมู่เลือด</th><th class="text-end">ควรมี</th><th class="text-end">พร้อมใช้จริง</th><th class="text-end">รอตรวจ (ไม่นับ)</th><th class="text-end">Patient (ไม่นับ)</th><th class="text-end">ขาด / เกิน</th><th>สถานะ</th></tr></thead>
+        <thead><tr><th>หมู่เลือด</th><th class="text-end">ควรมี</th><th class="text-end">ก่อนหัก Patient</th><th class="text-end">หัก Patient (ไม่นับ)</th><th class="text-end">พร้อมใช้จริง</th><th class="text-end">รอตรวจ (ไม่นับ)</th><th class="text-end">ขาด / เกิน</th><th>สถานะ</th></tr></thead>
         <tbody>${filtered.map(r => `
           <tr>
             <td class="fw-bold fs-5">${r.bloodGroup}</td>
             <td class="text-end">${r.minimumStock ?? 0}</td>
+            <td class="text-end">${valueOrDash(r, "grossBeforePatient")}</td>
+            <td class="text-end">${patientDeduction(r)}</td>
             <td class="text-end fw-bold">${valueOrDash(r, "netAvailable")}</td>
             <td class="text-end">${valueOrDash(r, "pendingScreening")}</td>
-            <td class="text-end">${valueOrDash(r, "patientManual")}</td>
             <td class="text-end fw-bold ${Number(r.gap || 0) < 0 ? "text-danger" : ""}">${r.stockVerified === false || r.gap == null ? "—" : `${Number(r.gap) > 0 ? "+" : ""}${r.gap}`}</td>
             <td><span class="action-pill ${getAlertClass(r.alertLevel)}">${statusText(r)}</span></td>
           </tr>`).join("")}</tbody>
@@ -684,7 +686,9 @@ function renderTabContent() {
           <div class="stock-mobile-grid simple-4-grid">
             <div class="stock-mobile-item"><div class="stock-mobile-label">ควรมี</div><div class="stock-mobile-value">${r.minimumStock ?? 0}</div></div>
             <div class="stock-mobile-item"><div class="stock-mobile-label">พร้อมใช้จริง</div><div class="stock-mobile-value">${valueOrDash(r, "netAvailable")}</div></div>
-            <div class="stock-mobile-item"><div class="stock-mobile-label">รอตรวจ / Patient</div><div class="stock-mobile-value">${valueOrDash(r, "pendingScreening")} / ${valueOrDash(r, "patientManual")}</div></div>
+            <div class="stock-mobile-item"><div class="stock-mobile-label">ก่อนหัก Patient</div><div class="stock-mobile-value">${valueOrDash(r, "grossBeforePatient")}</div></div>
+            <div class="stock-mobile-item"><div class="stock-mobile-label">หัก Patient (ไม่นับ)</div><div class="stock-mobile-value">${patientDeduction(r)}</div></div>
+            <div class="stock-mobile-item"><div class="stock-mobile-label">รอตรวจ (ไม่นับ)</div><div class="stock-mobile-value">${valueOrDash(r, "pendingScreening")}</div></div>
             <div class="stock-mobile-item"><div class="stock-mobile-label">ขาด/เกิน</div><div class="stock-mobile-value">${r.stockVerified === false || r.gap == null ? "—" : `${Number(r.gap) > 0 ? "+" : ""}${r.gap}`}</div></div>
           </div>
         </div>`).join("")}
@@ -692,11 +696,11 @@ function renderTabContent() {
 
     <details class="simple-details mt-3">
       <summary>ดูรายละเอียดวิธีนับ ${currentTab}</summary>
-      <div class="small-muted pt-3 pb-2">พร้อมใช้ = Status Available และ Location Blood Bank เท่านั้น · Patient/LR และ ReadyToIssue ไม่รวม · ถุงย่อย .S/.U ไม่รวม standard unit</div>
+      <div class="small-muted pt-3 pb-2">ก่อนหัก Patient = ถุง Available ที่ Blood Bank + ถุง Location Patient ในสถานะสต๊อกปัจจุบัน · พร้อมใช้จริง = ก่อนหัก Patient − Patient (หักครั้งเดียว) · LR, ReadyToIssue และถุงย่อยไม่รวม · ถุง Patient ที่ ReadyToIssue จัดอยู่ใน Patient เท่านั้น</div>
       <div class="table-responsive">
         <table class="table table-sm align-middle mb-0 technical-table">
-          <thead><tr><th>Group</th><th>Minimum</th><th>พร้อมใช้</th><th>LR</th><th>Patient (ไม่นับ)</th><th>รอตรวจ</th><th>คล้องผู้ป่วย</th><th>S ไม่รวม</th><th>อื่น/ไม่รวม</th><th>ใช้ได้จริง</th></tr></thead>
-          <tbody>${filtered.map(r => `<tr><td><b>${r.bloodGroup}</b></td><td>${r.minimumStock ?? 0}</td><td>${valueOrDash(r, "available")}</td><td>${valueOrDash(r, "lrSpare")}</td><td>${valueOrDash(r, "patientManual")}</td><td>${valueOrDash(r, "pendingScreening")}</td><td>${valueOrDash(r, "readyToIssue")}</td><td>${r.splitSubunitExcluded ?? 0}</td><td>${valueOrDash(r, "excludedOtherLocation")}</td><td><b>${valueOrDash(r, "netAvailable")}</b></td></tr>`).join("")}</tbody>
+          <thead><tr><th>Group</th><th>Minimum</th><th>ก่อนหัก Patient</th><th>LR</th><th>หัก Patient (ไม่นับ)</th><th>รอตรวจ</th><th>คล้องผู้ป่วย</th><th>S ไม่รวม</th><th>อื่น/ไม่รวม</th><th>ใช้ได้จริง</th></tr></thead>
+          <tbody>${filtered.map(r => `<tr><td><b>${r.bloodGroup}</b></td><td>${r.minimumStock ?? 0}</td><td>${valueOrDash(r, "grossBeforePatient")}</td><td>${valueOrDash(r, "lrSpare")}</td><td>${patientDeduction(r)}</td><td>${valueOrDash(r, "pendingScreening")}</td><td>${valueOrDash(r, "readyToIssue")}</td><td>${r.splitSubunitExcluded ?? 0}</td><td>${valueOrDash(r, "excludedOtherLocation")}</td><td><b>${valueOrDash(r, "netAvailable")}</b></td></tr>`).join("")}</tbody>
         </table>
       </div>
     </details>

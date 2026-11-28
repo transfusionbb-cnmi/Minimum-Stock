@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "minimum-stock-pwa-v2-9-127-donation-planning";
+const CACHE_NAME = "minimum-stock-pwa-v2-9-128-patient-exclusion";
 const APP_SHELL = [
   "./",
   "./index.html",

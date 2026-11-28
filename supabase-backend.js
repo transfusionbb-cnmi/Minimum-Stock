@@ -423,6 +423,30 @@
     return 1;
   }
 
+  // v2.9.128: a Patient location is a hard reservation, independent of status.
+  // Resolve conflicting current rows conservatively before counting a physical bag.
+  function preferCurrentStockRecord(candidate, previous) {
+    const cp = normalizeCurrentStockLocation(candidate.location) === "PATIENT";
+    const pp = normalizeCurrentStockLocation(previous.location) === "PATIENT";
+    if (cp !== pp) return cp;
+    const cs = currentStockStatusPriority(candidate.status);
+    const ps = currentStockStatusPriority(previous.status);
+    return cs > ps || (cs === ps &&
+      currentStockLocationPriority(candidate.location) > currentStockLocationPriority(previous.location));
+  }
+
+  function currentStockCountField(status, location) {
+    const loc = normalizeCurrentStockLocation(location);
+    if (loc === "PATIENT") return "patientManual";
+    if (status === "ReadyToIssue") return "readyToIssue";
+    if (status === "Available") {
+      if (loc === "BLOOD_BANK") return "available";
+      if (loc === "LR") return "lrSpare";
+    }
+    if ((status === "In Screening Process" || status === "Quarantine") && loc === "BLOOD_BANK") return "pendingScreening";
+    return "excludedOtherLocation";
+  }
+
   function collectUniqueCurrentStockRows(dataRows) {
     const unique = new Map();
 
@@ -445,7 +469,7 @@
       if (!matchedGroup) return;
 
       const targetBloodGroup = matchedGroup.useBloodGroup ? bloodGroup : "ไม่แยกหมู่";
-      const normalizedBag = normalizeBagKey(bagNumber);
+      const normalizedBag = normalizeBagKey(bagNumber).replace(/\.00$/, "");
       // De-duplicate เฉพาะเลขถุงที่ตรงกันทั้งข้อความเท่านั้น
       // suffix .S ยังเก็บเป็นรายการแยกเพื่อรายงานจำนวนที่ถูกตัดออก แต่จะไม่รวมใน standard unit
       // ถ้าไม่มีเลขถุง ห้ามรวมหลายแถวเป็นถุงเดียวกัน จึงใช้เลขแถวเป็น fallback
@@ -460,15 +484,7 @@
 
       // ถ้าถุงเดียวซ้ำหลายแถว ให้เลือกสถานะที่จำกัดการใช้งานมากกว่า
       // เพื่อไม่ให้ถุงเดียวถูกนับซ้ำทั้ง Available และ ReadyToIssue/Quarantine
-      const candidateStatusPriority = currentStockStatusPriority(status);
-      const existingStatusPriority = currentStockStatusPriority(existing.status);
-      if (
-        candidateStatusPriority > existingStatusPriority ||
-        (
-          candidateStatusPriority === existingStatusPriority &&
-          currentStockLocationPriority(location) > currentStockLocationPriority(existing.location)
-        )
-      ) {
+      if (preferCurrentStockRecord(candidate, existing)) {
         unique.set(key, candidate);
       }
     });
@@ -487,7 +503,7 @@
     // source is missing. Unknown is safer than a fabricated numeric stock.
     const unverified = (reason) => ({
       results: originalResults.map(row => ({ ...row, available: null,
-        netAvailable: null, gap: null, alertLevel: "Unverified",
+        netAvailable: null, grossBeforePatient: null, gap: null, alertLevel: "Unverified",
         stockVerified: false, patientManual: null, pendingScreening: null })),
       stockAudit: { verified: false, reason }
     });
@@ -508,9 +524,7 @@
       const key = [type, bloodGroup, bagNo.replace(/\.00$/, "")].join("||");
       const candidate = { ...record, status, location: String(record?.location || "") };
       const previous = unique.get(key);
-      if (!previous || currentStockStatusPriority(status) > currentStockStatusPriority(previous.status)
-        || (currentStockStatusPriority(status) === currentStockStatusPriority(previous.status)
-          && currentStockLocationPriority(candidate.location) > currentStockLocationPriority(previous.location))) {
+      if (!previous || preferCurrentStockRecord(candidate, previous)) {
         unique.set(key, candidate);
       }
     }
@@ -527,19 +541,7 @@
           pendingScreening: 0, readyToIssue: 0, excludedOtherLocation: 0 });
       }
       const bucket = byGroup.get(key);
-      const loc = normalizeCurrentStockLocation(record.location);
-      if (record.status === "Available") {
-        if (loc === "BLOOD_BANK") bucket.available++;
-        else if (loc === "LR") bucket.lrSpare++;
-        else if (loc === "PATIENT") bucket.patientManual++;
-        else bucket.excludedOtherLocation++;
-      } else if (record.status === "ReadyToIssue") {
-        bucket.readyToIssue++;
-      } else if (loc === "BLOOD_BANK") {
-        bucket.pendingScreening++;
-      } else {
-        bucket.excludedOtherLocation++;
-      }
+      bucket[currentStockCountField(record.status, record.location)]++;
     }
 
     const changes = [];
@@ -547,7 +549,10 @@
       const key = groupKey(row.type, row.bloodGroup);
       const counts = byGroup.get(key) || { available: 0, lrSpare: 0, patientManual: 0,
         pendingScreening: 0, readyToIssue: 0, excludedOtherLocation: 0 };
-      const netAvailable = counts.available;
+      // Gross here is explicitly the union of available Blood Bank bags and Patient bags.
+      // Patient is counted once in gross, then deducted once; never deduct from an already-net count.
+      const grossBeforePatient = counts.available + counts.patientManual;
+      const netAvailable = grossBeforePatient - counts.patientManual;
       const minimumStock = Number(row.minimumStock || 0);
       const gap = netAvailable - minimumStock;
       let alertLevel = "Normal", suggestion = "เพียงพอ", suggestedAction = "ติดตาม stock ตามรอบปกติ";
@@ -565,7 +570,7 @@
         changes.push({ type: row.type, bloodGroup: row.bloodGroup,
           before: Number(row.netAvailable ?? row.available ?? 0), after: netAvailable });
       }
-      return { ...row, ...counts, netAvailable, gap, alertLevel, suggestion, suggestedAction, stockVerified: ignoredNoBag === 0 };
+      return { ...row, ...counts, grossBeforePatient, netAvailable, gap, alertLevel, suggestion, suggestedAction, stockVerified: ignoredNoBag === 0 };
     });
     return { results, stockAudit: {
       verified: ignoredNoBag === 0, checkedBags: unique.size, ignoredNoBag, changes,
@@ -658,43 +663,11 @@
       if (!item) return;
 
       const bagNumber = record.row[EXCEL_COL.bagNumber];
-      const locationCategory = normalizeCurrentStockLocation(location);
-
       if (isSplitSubunitBagNumber(bagNumber)) {
         item.splitSubunitExcluded += 1;
         return;
       }
-
-      if (status === "Available") {
-        if (locationCategory === "BLOOD_BANK") {
-          item.available += 1;
-        } else if (locationCategory === "LR") {
-          item.lrSpare += 1;
-        } else if (locationCategory === "PATIENT") {
-          item.patientManual += 1;
-        } else {
-          // Donor / Test / ER / ค่าว่าง และ Location อื่น ไม่ใช่ stock พร้อมใช้ในคลังเลือด
-          item.excludedOtherLocation += 1;
-        }
-        return;
-      }
-
-      if (status === "In Screening Process" || status === "Quarantine") {
-        if (locationCategory === "BLOOD_BANK") {
-          item.pendingScreening += 1;
-        } else {
-          item.excludedOtherLocation += 1;
-        }
-        return;
-      }
-
-      if (status === "ReadyToIssue") {
-        // "คล้องกับผู้ป่วย" อ้างอิงจากสถานะ ReadyToIssue โดยตรง
-        // ไม่จำกัด Location เพราะรายการที่เตรียมให้ผู้ป่วยอาจถูกบันทึกเป็น
-        // Blood Bank, Patient, LR หรือ Location อื่นตาม workflow หน้างาน
-        // หากกรองเฉพาะ Blood Bank จะทำให้ยอดคล้องจริงขาดไปบางถุง
-        item.readyToIssue += 1;
-      }
+      item[currentStockCountField(status, location)] += 1;
     });
 
     const results = [];
@@ -718,9 +691,8 @@
         const excludedOtherLocation = item.excludedOtherLocation;
         const splitSubunitExcluded = item.splitSubunitExcluded;
 
-        // available ถูกจำกัดให้เป็น Status=Available และ Location=Blood Bank แล้ว
-        // LR / Patient / ReadyToIssue เป็นคนละกลุ่ม จึงห้ามนำมาหักซ้ำ
-        const netAvailable = available;
+        const grossBeforePatient = available + patientManual;
+        const netAvailable = grossBeforePatient - patientManual;
         const gap = netAvailable - minimumStock;
 
         let alertLevel = "Normal";
@@ -760,6 +732,7 @@
           readyToIssue,
           excludedOtherLocation,
           splitSubunitExcluded,
+          grossBeforePatient,
           netAvailable,
           gap,
           suggestion,
@@ -2520,7 +2493,7 @@
     const checked = reconcileDashboardCurrentStock({ results, stock_rows: mapped });
     if (!checked.stockAudit.verified) return fail(checked.stockAudit.reason);
     return { ...base, ok: true, rows: checked.results.map(row => ({
-      type: row.type, bloodGroup: row.bloodGroup, available: row.netAvailable,
+      type: row.type, bloodGroup: row.bloodGroup, gross: row.grossBeforePatient, available: row.netAvailable,
       pending: row.pendingScreening, patient: row.patientManual,
       total: row.netAvailable + row.pendingScreening
     })) };
