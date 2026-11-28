@@ -283,7 +283,7 @@ let currentOutreachTrendYear = new Date().getFullYear();
 let currentOutreachTrendData = null;
 let currentBloodKpiData = null;
 let currentTrcRareData = null;
-const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-130-rare-reason";
+const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-131-trc-classification";
 const DASHBOARD_CACHE_KEY = `minimumStock.${APP_VERSION}.dashboard.summary`;
 const MOBILE_CACHE_KEY = `minimumStock.${APP_VERSION}.mobile.latest`;
 const EXPIRY_CACHE_KEY = `minimumStock.${APP_VERSION}.expiry.latest`;
@@ -4752,6 +4752,17 @@ async function loadBloodKpiPage(year = null, route = null, options = {}) {
       const dashboard = await ensureBloodKpiDashboard();
       html = renderKpiMinimum({dashboard,year:new Date().getFullYear()});
     }
+    if (['overview','trc','trc-monthly','trc-minimum','trc-bags','cqi'].includes(currentBloodKpiRoute)) {
+      try {
+        const classification = await MinimumStockBackend.getTrcClassification();
+        const pending = classification.rows.filter(r=>trcClassPending(r)&&trcClassInRange(r,filters.dateFrom,filters.dateTo)).length;
+        const review = Number(classification.reviewCount||0);
+        const unmatched = (classification.legacyUnmatched||[]).length;
+        if (pending || review || unmatched || selection.compareYears?.length>=2 || (selection.compareYearA && selection.compareYearB)) html = `<div class="alert alert-warning mt-2" role="alert"><b>Routine KPI — ตรวจสอบก่อนใช้สรุปผล</b> · รอจำแนกในช่วงที่เลือก ${pending.toLocaleString()} ถุง · แถว LIS ต้องตรวจสอบทั้งฐาน ${review.toLocaleString()} · ทะเบียนเดิมนอกชุด RBC ${unmatched.toLocaleString()} รายการ · กรณีเทียบปีให้ตรวจครบทุกช่วง</div>` + html;
+      } catch (classificationError) {
+        html = `<div class="alert alert-warning mt-2" role="alert"><b>ยังยืนยันความครบถ้วนของการจำแนกเลือดกาชาดไม่ได้</b> · ${escapeOutreachHtml(classificationError.message)} · Routine KPI ยังไม่ควรใช้สรุปผล</div>` + html;
+      }
+    }
     box.innerHTML = html;
     if ((selection.compareYears?.length>=2 || (selection.compareYearA && selection.compareYearB)) && !['minimum','utilization','expiry'].includes(currentBloodKpiRoute)) {
       const resultRoute = currentBloodKpiRoute;
@@ -6194,297 +6205,69 @@ function downloadBloodKpiExecutivePng() {
   link.click();
 }
 
-function trcRareStatusBadge(row) {
-  if (!row?.matched) return `<span class="trc-match-badge is-pending">รอ LIS</span>`;
-  if (row?.sourceGroup === OUTREACH_GROUP_TRC) return `<span class="trc-match-badge is-ok">จับคู่ TRC แล้ว</span>`;
-  return `<span class="trc-match-badge is-warning">พบใน LIS แต่ไม่ใช่ TRC</span>`;
+// v2.9.131: classification follows LIS receipt history; normal decisions are persisted server-side.
+let trcClassTab = 'pending', trcClassSearch = '', trcClassFrom = '', trcClassTo = '', trcClassProduct = '', trcClassGroup = '', trcClassPage = 1;
+let trcClassSelected = new Set(), trcClassEditing = -1, trcClassBusy = false, trcClassLoadSeq = 0;
+const TRC_CLASS_PAGE_SIZE = 50;
+function trcClassKey(row) { return JSON.stringify([row.bagKey,row.productKey]); }
+function trcClassPending(row) { return ['pending','conflict'].includes(row.classification); }
+function trcClassInRange(row, from, to) {
+  if (!from && !to) return true;
+  const dates = Array.isArray(row.receiptDates) && row.receiptDates.length ? row.receiptDates : [row.dateStockIn];
+  return dates.some(d=>d && (!from||d>=from)&&(!to||d<=to));
 }
-
-function formatTrcRareProduct(value) {
-  const text = String(value || "").trim();
-  return text || "-";
+function trcClassFiltered(data) {
+  return (data?.rows||[]).filter(r=>trcClassInRange(r,trcClassFrom,trcClassTo)&&(!trcClassProduct||r.productKey===trcClassProduct)&&(!trcClassGroup||r.bloodGroup===trcClassGroup)&&(!trcClassSearch||[r.bagNumber,r.productType,r.bloodGroup,r.rh,r.reason].some(s=>String(s||'').toLowerCase().includes(trcClassSearch.toLowerCase()))));
 }
-
-async function loadTrcRarePage(options = {}) {
-  const box = document.getElementById("trcRareDashboard");
-  if (!box) return;
-  if (!options.silent) box.innerHTML = `<div class="hero-card mt-4"><div class="fw-bold">กำลังโหลดทะเบียนเลือดหายาก / ภาวะจำเป็น...</div><div class="small-muted">กำลังจับคู่ Bag No. กับข้อมูล LIS</div></div>`;
-  try {
-    const data = await MinimumStockBackend.getTrcRareRegistry(500);
-    currentTrcRareData = data;
-    renderTrcRarePage(data);
-    window.setTimeout(() => document.getElementById("trcRareBagInput")?.focus(), 80);
-    return true;
-  } catch (err) {
-    box.innerHTML = `<div class="trc-rare-shell"><div class="simple-page-head mt-2"><div><h1 class="ui-heading ui-drop">เลือดหายาก / ภาวะจำเป็น</h1><div class="page-subline">Rare / Ag-matched / Rh Negative · แยกจาก Routine KPI</div></div></div><div class="simple-panel"><h4 class="fw-bold mb-2">ยังเปิดทะเบียนไม่ได้</h4><div class="small-muted">${escapeOutreachHtml(err.message)}</div><button class="btn btn-light mt-2" onclick="loadTrcRarePage()">ลองโหลดใหม่</button></div></div>`;
-    currentTrcRareData = null;
-    return false;
-  }
+function trcClassTabRows(data) {return trcClassFiltered(data).filter(r=>trcClassTab==='all'||(trcClassTab==='pending'?trcClassPending(r):r.classification===trcClassTab));}
+function trcClassClearSelection(){trcClassSelected.clear();trcClassEditing=-1;trcClassPage=1;}
+function trcClassSetTab(tab){if(trcClassBusy)return;trcClassTab=tab;trcClassClearSelection();renderTrcRarePage(currentTrcRareData);}
+function trcClassApplyFilters(event){event?.preventDefault();if(trcClassBusy)return;const f=document.getElementById('trcClassFilters');if(!f)return;const v=f.elements; if(v.from.value&&v.to.value&&v.from.value>v.to.value){showModal('error','ช่วงวันที่ไม่ถูกต้อง','วันที่เริ่มต้องไม่เกินวันที่สิ้นสุด');return;}trcClassSearch=v.search.value.trim();trcClassFrom=v.from.value;trcClassTo=v.to.value;trcClassProduct=v.product.value;trcClassGroup=v.group.value;trcClassClearSelection();renderTrcRarePage(currentTrcRareData);}
+function trcClassResetFilters(){if(trcClassBusy)return;trcClassSearch=trcClassFrom=trcClassTo=trcClassProduct=trcClassGroup='';trcClassClearSelection();renderTrcRarePage(currentTrcRareData);}
+function trcClassPageChange(delta){if(trcClassBusy)return;trcClassPage+=delta;trcClassEditing=-1;renderTrcRarePage(currentTrcRareData);}
+function trcClassToggle(idx,checked){if(trcClassBusy)return;const r=currentTrcRareData?.rows[idx];if(!r||r.classification!=='pending')return;const k=trcClassKey(r);if(checked)trcClassSelected.add(k);else trcClassSelected.delete(k);renderTrcRarePage(currentTrcRareData);}
+function trcClassSelectPage(checked){if(trcClassBusy)return;const page=trcClassTabRows(currentTrcRareData).slice((trcClassPage-1)*TRC_CLASS_PAGE_SIZE,trcClassPage*TRC_CLASS_PAGE_SIZE);for(const r of page){if(r.classification!=='pending')continue; if(checked)trcClassSelected.add(trcClassKey(r));else trcClassSelected.delete(trcClassKey(r));}renderTrcRarePage(currentTrcRareData);}
+function trcClassOpenReason(idx){if(trcClassBusy)return;trcClassEditing=trcClassEditing===idx?-1:idx;renderTrcRarePage(currentTrcRareData);document.getElementById('trcClassReason')?.focus();}
+async function loadTrcRarePage(options={}){
+  if(trcClassBusy&&!options.afterSave)return false;
+  const box=document.getElementById('trcRareDashboard');if(!box)return false;
+  const seq=++trcClassLoadSeq;currentTrcRareData=null;
+  box.innerHTML='<div class="simple-panel mt-3">กำลังโหลดเลือดแดงกาชาดจากประวัติ LIS...</div>';
+  try{const data=await MinimumStockBackend.getTrcClassification();if(seq!==trcClassLoadSeq)return false;currentTrcRareData=data;trcClassSelected.clear();trcClassEditing=-1;renderTrcRarePage(data);return true;}
+  catch(err){if(seq!==trcClassLoadSeq)return false;box.innerHTML=`<div class="simple-panel mt-3"><h3>ยังเปิดระบบจำแนกไม่ได้</h3><div class="alert alert-warning">${escapeOutreachHtml(err.message)}</div><button class="btn btn-light" onclick="loadTrcRarePage()">↻ โหลดใหม่</button></div>`;return false;}
 }
-
-function trcRareSummaryIcon(kind) {
-  const icons = {
-    registered: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v5h5M10 12h6M10 16h6"/></svg>`,
-    matched: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>`,
-    pending: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg>`,
-    review: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 9v5M12 17h.01"/></svg>`
-  };
-  return icons[kind] || icons.registered;
+function trcClassSummaryIcon(kind){const paths={all:'<path d="M7 3h8l4 4v14H7z M15 3v5h5M10 12h6M10 16h6"/>',pending:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/>',normal:'<path d="M5 12.5l4 4L19 7"/>',rare:'<path d="M12 3l8 3v6c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6"/>'};return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[kind]}</svg>`;}
+function renderTrcRarePage(data){
+ const box=document.getElementById('trcRareDashboard');if(!box||!data)return;const e=escapeOutreachHtml;const all=data.rows||[];const filtered=trcClassFiltered(data);const list=trcClassTabRows(data);const pages=Math.max(1,Math.ceil(list.length/TRC_CLASS_PAGE_SIZE));trcClassPage=Math.max(1,Math.min(pages,trcClassPage));const visible=list.slice((trcClassPage-1)*TRC_CLASS_PAGE_SIZE,trcClassPage*TRC_CLASS_PAGE_SIZE);const indices=new Map(all.map((r,i)=>[trcClassKey(r),i]));
+ const counts={all:filtered.length,pending:filtered.filter(trcClassPending).length,normal:filtered.filter(r=>r.classification==='normal').length,rare:filtered.filter(r=>r.classification==='rare').length};const labels={all:'เลือดแดงกาชาดทั้งหมด',pending:'รอจำแนก',normal:'เลือดทั่วไป',rare:'หายาก / จำเป็น'};const tones={all:'registered',pending:'pending',normal:'ok',rare:'ok'};
+ const opts=(items,value)=>'<option value="">ทั้งหมด</option>'+[...new Set(items.filter(Boolean))].sort().map(x=>`<option value="${e(x)}" ${x===value?'selected':''}>${e(x)}</option>`).join('');
+ const legacy=data.legacyUnmatched||[];
+ const pendingPage=visible.filter(r=>r.classification==='pending');const selected=trcClassSelected.size;
+ box.innerHTML=`<div class="trc-rare-shell trc-class-shell"><div class="simple-page-head trc-page-head mt-2"><div><h1 class="ui-heading ui-drop">จำแนกเลือดแดงกาชาด</h1><div class="page-subline">LIS · ประวัติรับเข้า · ไม่จำกัดเฉพาะถุงในตู้</div></div><button class="trc-refresh-btn" onclick="loadTrcRarePage()" aria-label="รีเฟรช">↻</button></div>
+ <div class="trc-class-metrics">${Object.keys(labels).map(k=>`<button type="button" class="trc-summary-item is-${tones[k]} trc-class-metric ${trcClassTab===k?'is-selected':''}" onclick="trcClassSetTab('${k}')" aria-pressed="${trcClassTab===k}"><span class="trc-summary-icon is-${tones[k]}">${trcClassSummaryIcon(k)}</span><span class="trc-summary-label">${labels[k]}</span><b>${counts[k].toLocaleString()}</b></button>`).join('')}</div>
+ ${Number(data.reviewCount||0)>0?`<div class="alert alert-warning py-2 mt-2">มี ${Number(data.reviewCount).toLocaleString()} แถว TRC ที่ LIS ระบุว่าต้องตรวจสอบ/ไม่นับรวม/ข้อมูลไม่ครบ ต้องตรวจสอบแยกก่อนสรุป KPI</div>`:''}
+ <details class="ui-help mt-2"><summary>ขอบเขตและเงื่อนไข Routine KPI</summary><div class="ui-help-body">ใช้ประวัติ LIS แหล่งกาชาดไทยที่เข้าเกณฑ์ RBC (รวม LPRC / LDPRC) หนึ่ง Bag No. + ผลิตภัณฑ์ต่อหนึ่งรายการ · เลือดทั่วไปยังนับ Routine · หายาก/จำเป็นต้องมีเหตุผลและบันทึกทะเบียนเดิม · ไม่ใช้เหตุผลสต๊อกทั่วไปไม่พอ · งานค้างไม่ใช่ผล KPI ที่สรุปแล้ว</div></details>
+ <div class="simple-panel mt-3"><form id="trcClassFilters" class="trc-class-filters" onsubmit="trcClassApplyFilters(event)"><label>ค้นหา Bag No. / เหตุผล<input name="search" class="form-control" value="${e(trcClassSearch)}" placeholder="ค้นหา / ยิงบาร์โค้ด"></label><label>รับเข้าตั้งแต่<input type="date" name="from" class="form-control" value="${e(trcClassFrom)}"></label><label>ถึง<input type="date" name="to" class="form-control" value="${e(trcClassTo)}"></label><label>ผลิตภัณฑ์<select name="product" class="form-select">${opts(all.map(r=>r.productKey),trcClassProduct)}</select></label><label>หมู่เลือด<select name="group" class="form-select">${opts(all.map(r=>r.bloodGroup),trcClassGroup)}</select></label><div class="trc-class-buttons"><button class="btn btn-main" type="submit">ค้นหา</button><button class="btn btn-light" type="button" onclick="trcClassResetFilters()">ล้าง</button></div></form>
+ <div class="trc-class-tabs mt-3">${['pending','normal','rare','all'].map(k=>`<button class="btn ${trcClassTab===k?'btn-main':'btn-light'}" onclick="trcClassSetTab('${k}')" aria-pressed="${trcClassTab===k}">${k==='all'?'ทั้งหมด':labels[k]} (${counts[k]})</button>`).join('')}</div>
+ <div class="panel-heading-row mt-3 mb-2"><h3>${labels[trcClassTab]} <span class="trc-list-count">${list.length.toLocaleString()}</span></h3><span class="small-muted">${list.length?((trcClassPage-1)*TRC_CLASS_PAGE_SIZE+1)+'–'+Math.min(trcClassPage*TRC_CLASS_PAGE_SIZE,list.length):'0'} / ${list.length.toLocaleString()}</span></div>
+ ${trcClassTab==='pending'&&pendingPage.length?`<div class="trc-class-bulk"><label><input type="checkbox" onchange="trcClassSelectPage(this.checked)" ${pendingPage.every(r=>trcClassSelected.has(trcClassKey(r)))?'checked':''}> เลือกหน้านี้</label><button class="btn btn-light" ${selected===0?'disabled':''} onclick="trcClassSaveSelected()">✓ เลือดทั่วไป (${selected})</button><small>ครั้งละไม่เกิน 100 ถุง</small></div>`:''}
+ <div class="trc-rare-list">${visible.length?visible.map(r=>{const i=indices.get(trcClassKey(r));const state=r.classification;return `<div class="trc-rare-row trc-class-row"><div class="trc-class-bagline">${trcClassTab==='pending'&&state==='pending'?`<input type="checkbox" aria-label="เลือก ${e(r.bagNumber)}" ${trcClassSelected.has(trcClassKey(r))?'checked':''} onchange="trcClassToggle(${i},this.checked)">`:''}<div class="trc-rare-main"><div class="trc-rare-bag">${e(r.bagNumber)}</div><div class="trc-rare-meta"><span>${e(r.productKey)}</span><span>${e(r.bloodGroup||'–')} ${e(r.rh||'')}</span><span>รับ ${e(r.dateStockIn||'ไม่ทราบ')}</span>${Number(r.receiptCount)>1?`<span>พบ ${Number(r.receiptCount)} แถว LIS</span>`:''}</div></div></div><div><span class="trc-match-badge ${state==='pending'?'is-pending':state==='conflict'?'is-warning':'is-ok'}">${state==='conflict'?'ข้อมูลขัดแย้ง':labels[state]}</span>${r.reason?`<div class="small-muted">${e(r.reason)}</div>`:''}</div><div class="trc-row-actions no-print">${state!=='normal'?`<button class="btn btn-light btn-sm" onclick="trcClassSaveNormal(${i})">✓ เลือดทั่วไป</button>`:''}<button class="btn btn-main btn-sm" onclick="trcClassOpenReason(${i})">${state==='rare'?'แก้เหตุผล':'หายาก / จำเป็น'}</button></div>${trcClassEditing===i?`<form class="trc-reason-editor" onsubmit="trcClassSaveRare(event,${i})"><label>เหตุผล<input id="trcClassReason" name="reason" class="form-control" list="trcClassReasons" maxlength="500" value="${e(r.reason||'')}" required placeholder="ระบุเหตุผลทางคลินิก"></label><button type="submit" class="btn btn-main btn-sm">บันทึกเหตุผล</button><button type="button" class="btn btn-light btn-sm" onclick="trcClassOpenReason(${i})">ปิด</button></form>`:''}</div>`;}).join(''):`<div class="trc-empty-state"><div class="fw-bold">${trcClassTab==='pending'?'ไม่มีถุงรอจำแนกในช่วงที่เลือก':'ไม่พบรายการ'}</div><div class="small-muted">${trcClassTab==='pending'?'ตรวจสอบคำเตือน LIS / ทะเบียนเดิมก่อนสรุป KPI':'เปลี่ยนตัวกรองเพื่อดูรายการอื่น'}</div></div>`}</div>
+ <datalist id="trcClassReasons"><option value="Rh Negative"><option value="Rare"><option value="Ag-matched"><option value="จำเป็นทางคลินิก"></datalist><div class="trc-class-pager mt-3"><button class="btn btn-light" ${trcClassPage<=1?'disabled':''} onclick="trcClassPageChange(-1)">‹ ก่อนหน้า</button><span>หน้า ${trcClassPage} / ${pages}</span><button class="btn btn-light" ${trcClassPage>=pages?'disabled':''} onclick="trcClassPageChange(1)">ถัดไป ›</button></div></div>
+ ${legacy.length?`<details class="simple-panel mt-3"><summary>ทะเบียนเดิมนอกชุดเลือดแดงกาชาด (${legacy.length})</summary><p class="small-muted">อาจรอ LIS / ไม่ใช่กาชาด / ไม่ใช่ RBC · ไม่รวมยอดจำแนกด้านบน · ข้อมูลเดิมยังอยู่</p>${legacy.map(r=>`<div class="trc-class-legacy">${e(r.bagNumber)} · ${e(r.productType)} · ${e(r.note||'ยังไม่ระบุเหตุผล')} · ${r.matched?e(r.sourceGroup||'พบ LIS'):'รอ LIS'}</div>`).join('')}</details>`:''}</div>`;
 }
-
-let trcRareShowHistory = false;
-let trcRareHistoryFilter = "all";
-let trcRareMutationBusy = false;
-
-function trcRareHasReason(row) {
-  // Existing registry stores the reason in note. LIS matching is independent.
-  return String(row?.note ?? "").trim().length > 0;
+async function trcClassCommit(rows,classification,reason=''){
+ if(trcClassBusy||!rows.length)return; if(rows.length>100){showModal('error','เลือกเกิน 100 ถุง','กรุณาแบ่งบันทึกครั้งละไม่เกิน 100 ถุง');return;}
+ trcClassBusy=true;try{
+  const ok=await showConfirmModal(classification==='normal'?'ยืนยันเลือดทั่วไป':'ยืนยันเลือดหายาก / จำเป็น',`${rows.length} ถุง · ${classification==='normal'?'จะนับตาม Routine KPI เดิม':'เหตุผล: '+reason+' · ใช้ทะเบียน Rare เดิม'}`,{confirmText:'ยืนยัน'});if(!ok)return;
+  const payload=rows.map(r=>({bagKey:r.bagKey,productKey:r.productKey,expectedClassification:r.classification,expectedReason:r.reason||'',classification,reason}));
+  await MinimumStockBackend.saveTrcClassification(payload);
+  for(const k of ['dependency','trend','analysis','familyRows','trcMinimumReview','insights'])bloodKpiLazyCache[k].clear();
+  if(!await loadTrcRarePage({afterSave:true}))showModal('error','บันทึกแล้ว แต่โหลดใหม่ไม่สำเร็จ','กรุณาโหลดใหม่ก่อนทำรายการต่อ');
+ }catch(err){showModal('error','บันทึกไม่สำเร็จ',err.message);}finally{trcClassBusy=false;}
 }
-
-function trcRarePartition(data) {
-  const rows = Array.isArray(data?.rows) ? data.rows : [];
-  const actionRows = rows.filter(row => !trcRareHasReason(row));
-  const historyRows = rows.filter(trcRareHasReason);
-  const active = Number(data?.summary?.active);
-  const incomplete = Number.isFinite(active) ? active > rows.length : rows.length >= 500;
-  return { rows, actionRows, historyRows, incomplete };
-}
-
-function setTrcRareHistoryFilter(value) {
-  trcRareHistoryFilter = ["all", "pending", "nonTrc", "matched"].includes(value) ? value : "all";
-  if (currentTrcRareData) renderTrcRarePage(currentTrcRareData);
-}
-
-function toggleTrcRareHistory() {
-  trcRareShowHistory = !trcRareShowHistory;
-  trcRareHistoryFilter = "all";
-  if (currentTrcRareData) renderTrcRarePage(currentTrcRareData);
-}
-
-function renderTrcRarePage(data) {
-  const box = document.getElementById("trcRareDashboard");
-  if (!box) return;
-  const { rows, actionRows, historyRows, incomplete } = trcRarePartition(data);
-  const summary = data?.summary || {};
-  const filteredHistory = historyRows.filter(row => trcRareHistoryFilter === "all" ||
-    (trcRareHistoryFilter === "pending" && !row.matched) ||
-    (trcRareHistoryFilter === "nonTrc" && row.matched && row.sourceGroup !== OUTREACH_GROUP_TRC) ||
-    (trcRareHistoryFilter === "matched" && row.matched && row.sourceGroup === OUTREACH_GROUP_TRC));
-  const visibleRows = trcRareShowHistory ? filteredHistory : actionRows;
-  const outstandingTotal = actionRows.length;
-  box.innerHTML = `
-    <div class="trc-rare-shell">
-      <div class="simple-page-head trc-page-head mt-2">
-        <div>
-          <h1 class="ui-heading ui-drop">เลือดหายาก / ภาวะจำเป็น</h1>
-          <details class="ui-help "><summary>ขอบเขตทะเบียน</summary><div class="ui-help-body">บันทึกถุงที่จำเป็นต้องพึ่งสภากาชาดไทยเพราะ Rare / Ag-matched / Rh Negative โดยแยกออกจาก Routine KPI</div></details>
-        </div>
-        <div class="trc-head-actions no-print">
-          <span class="trc-scope-chip">Rare / Ag-matched / Rh Negative</span>
-          <button class="trc-refresh-btn" type="button" onclick="loadTrcRarePage()" aria-label="รีเฟรช">↻</button>
-        </div>
-      </div>
-
-      <div class="trc-compact-notes mb-3">
-        <span class="trc-note-chip is-warning">ใช้เฉพาะกรณีจำเป็นทางคลินิก ไม่ใช่สต๊อก Routine ไม่พอ</span>
-        <details class="ui-help "><summary>เงื่อนไข Routine KPI</summary><div class="ui-help-body">เมื่อ LIS ยืนยันว่ามาจากกาชาด ระบบจะแยกออกจาก Routine KPI</div></details>
-      </div>
-
-      <div class="trc-rare-grid mb-3">
-        <div class="simple-panel trc-entry-card">
-          <div class="panel-heading-row trc-entry-head mb-3"><div><h3>ลงทะเบียนถุง</h3><div class="small-muted">ยิงถุง · ระบุเหตุผลได้ทันทีหรือภายหลัง</div></div></div>
-          <form id="trcRareForm" onsubmit="submitTrcRareTag(event)">
-            <label class="trc-field">Bag No.
-              <div class="trc-input-wrap">
-                <span class="trc-input-icon" aria-hidden="true">▥</span>
-                <input id="trcRareBagInput" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" placeholder="ยิงบาร์โค้ดหรือพิมพ์เลขถุง" onkeydown="handleTrcRareBarcodeKey(event)" required />
-              </div>
-            </label>
-            <label class="trc-field">ผลิตภัณฑ์
-              <select id="trcRareProductInput" class="form-select" required>
-                <option value="" selected disabled>กรุณาเลือก</option>
-                <option value="SDR">SDR</option>
-                <option value="LPRC">LPRC</option>
-                <option value="LDPRC">LDPRC</option>
-                <option value="FFP">FFP</option>
-                <option value="LDPPC">LDPPC</option>
-                <option value="SDP">SDP</option>
-                <option value="Cryoprecipitate">Cryoprecipitate</option>
-              </select>
-            </label>
-            <label class="trc-field">เหตุผล <span class="small-muted">(เว้นว่าง = รอดำเนินการ)</span>
-              <input id="trcRareNoteInput" class="form-control" type="text" autocomplete="off" list="trcRareReasonOptions" placeholder="เช่น Rh Negative / anti-Jka" />
-            </label>
-            <datalist id="trcRareReasonOptions"><option value="Rh Negative"></option><option value="Rare"></option><option value="Ag-matched"></option><option value="จำเป็นทางคลินิก"></option></datalist>
-            <div class="trc-form-actions">
-              <button id="trcRareSaveBtn" class="btn btn-main" type="submit">บันทึก</button>
-              <button class="btn trc-clear-btn" type="button" onclick="clearTrcRareForm()">ล้างค่า</button>
-            </div>
-            <div id="trcRareInlineStatus" class="trc-inline-status" aria-live="polite"></div>
-          </form>
-        </div>
-
-        <div class="trc-summary-card">
-          <div class="trc-summary-item">
-            <span class="trc-summary-icon is-registered">${trcRareSummaryIcon("registered")}</span>
-            <span class="trc-summary-label">ลงทะเบียนที่ใช้งานอยู่</span>
-            <b>${Number(summary.active ?? rows.length).toLocaleString()}</b>
-          </div>
-          <div class="trc-summary-item is-ok">
-            <span class="trc-summary-icon is-ok">${trcRareSummaryIcon("matched")}</span>
-            <span class="trc-summary-label">ระบุเหตุผลแล้ว${incomplete ? " (ที่โหลด)" : ""}</span>
-            <b>${historyRows.length.toLocaleString()}</b>
-          </div>
-          <div class="trc-summary-item is-pending">
-            <span class="trc-summary-icon is-pending">${trcRareSummaryIcon("pending")}</span>
-            <span class="trc-summary-label">รอระบุเหตุผล${incomplete ? " (ที่โหลด)" : ""}</span>
-            <b>${outstandingTotal.toLocaleString()}</b>
-          </div>
-          <div class="trc-summary-item is-warning">
-            <span class="trc-summary-icon is-warning">${trcRareSummaryIcon("review")}</span>
-            <span class="trc-summary-label">LIS ไม่ใช่ TRC</span>
-            <b>${Number(summary.nonTrc ?? rows.filter(row => row.matched && row.sourceGroup !== OUTREACH_GROUP_TRC).length).toLocaleString()}</b>
-          </div>
-          <div class="trc-summary-help">LIS: จับคู่ TRC ${Number(summary.matchedTrc ?? rows.filter(row => row.matched && row.sourceGroup === OUTREACH_GROUP_TRC).length).toLocaleString()} · รอ LIS ${Number(summary.pending ?? rows.filter(row => !row.matched).length).toLocaleString()} · แยกจากงานค้าง</div>
-        </div>
-      </div>
-
-      <div class="simple-panel trc-recent-panel">
-        <div class="panel-heading-row mb-2 trc-list-head">
-          <div><h3>${trcRareShowHistory ? "ประวัติระบุเหตุผลแล้ว" : "รายการรอดำเนินการ"} <span class="trc-list-count">${visibleRows.length.toLocaleString()}</span></h3><div class="small-muted">${trcRareShowHistory ? "ติดตาม LIS แยกจากการระบุเหตุผล" : "เฉพาะถุงที่ยังไม่ระบุเหตุผล"}</div></div>
-          <button type="button" class="btn trc-history-btn no-print" aria-pressed="${trcRareShowHistory}" onclick="toggleTrcRareHistory()">${trcRareShowHistory ? "← กลับไปงานค้าง" : `ดูประวัติ (${historyRows.length.toLocaleString()})`}</button>
-        </div>
-        ${incomplete ? `<div class="alert alert-warning py-2" role="alert">แสดง ${rows.length.toLocaleString()} จาก ${Number(summary.active ?? rows.length).toLocaleString()} รายการที่ใช้งานอยู่ (ระบบเดิมโหลดได้สูงสุด 500 ถุง) · ยอดรอระบุเหตุผลและประวัติยังไม่ใช่ยอดทั้งหมด</div>` : ""}
-        ${trcRareShowHistory ? `<label class="trc-history-filter small-muted">สถานะ LIS <select class="form-select form-select-sm" onchange="setTrcRareHistoryFilter(this.value)">${[["all","ทั้งหมด"],["pending","รอ LIS"],["nonTrc","ไม่ใช่ TRC"],["matched","จับคู่ TRC แล้ว"]].map(([value,label])=>`<option value="${value}" ${trcRareHistoryFilter===value?"selected":""}>${label}</option>`).join("")}</select></label>` : ""}
-        <div class="trc-rare-list">
-          ${visibleRows.length ? visibleRows.map(row => `
-            <div class="trc-rare-row">
-              <div class="trc-rare-main">
-                <div class="trc-rare-bag">${escapeOutreachHtml(row.bagNumber || "-")}</div>
-                <div class="trc-rare-meta"><span>${escapeOutreachHtml(formatTrcRareProduct(row.productType))}</span><span>${escapeOutreachHtml(formatDisplayDateTime(row.createdAt) || "-")}</span>${row.note ? `<span>${escapeOutreachHtml(row.note)}</span>` : ""}</div>
-              </div>
-              <div class="trc-rare-match">${trcRareStatusBadge(row)}${row.matched ? `<small>${escapeOutreachHtml(row.donateSource || row.sourceGroup || "")}</small>` : `<small>รอข้อมูล LIS</small>`}</div>
-              <div class="trc-row-actions no-print">
-                <button class="btn btn-light btn-sm" type="button" onclick="editTrcRareReason(${Number(row.id)})">${trcRareHasReason(row) ? "แก้เหตุผล" : "ระบุเหตุผล"}</button>
-                <button class="btn btn-light btn-sm" type="button" onclick="removeTrcRareTag(${Number(row.id)})">เลือดทั่วไป</button>
-              </div>
-              <form id="trc-reason-edit-${Number(row.id)}" class="trc-reason-editor no-print" hidden onsubmit="saveTrcRareReason(event, ${Number(row.id)})">
-                <label>เหตุผล <input class="form-control form-control-sm" name="reason" list="trcRareReasonOptions" value="${escapeOutreachHtml(String(row.note ?? ""))}" placeholder="เช่น Rh Negative" required /></label>
-                <button class="btn btn-main btn-sm" type="submit">บันทึกเหตุผล</button>
-                <button class="btn btn-light btn-sm" type="button" onclick="editTrcRareReason(${Number(row.id)})">ปิด</button>
-              </form>
-            </div>`).join("") : `<div class="trc-empty-state"><span class="trc-empty-icon">▤</span><div class="fw-bold">${trcRareShowHistory ? "ไม่พบรายการตามตัวกรอง" : incomplete ? "ไม่มีงานค้างในรายการที่โหลด" : "ไม่มีงานรอระบุเหตุผล"}</div><div class="small-muted">${trcRareShowHistory ? "เปลี่ยนตัวกรองเพื่อดูรายการอื่น" : incomplete ? "ยังมีรายการที่ระบบไม่ได้โหลด" : "จัดการถุงที่ลงทะเบียนครบแล้ว"}</div></div>`}
-        </div>
-      </div>
-    </div>`;
-}
-
-function clearTrcRareForm() {
-  const bagInput = document.getElementById("trcRareBagInput");
-  const productInput = document.getElementById("trcRareProductInput");
-  const noteInput = document.getElementById("trcRareNoteInput");
-  const status = document.getElementById("trcRareInlineStatus");
-  if (bagInput) bagInput.value = "";
-  if (productInput) productInput.value = "";
-  if (noteInput) noteInput.value = "";
-  if (status) { status.className = "trc-inline-status"; status.textContent = ""; }
-  bagInput?.focus();
-}
-
-function handleTrcRareBarcodeKey(event) {
-  if (event.key !== "Enter") return;
-  event.preventDefault();
-  const value = String(event.target?.value || "").trim();
-  if (!value) return;
-  document.getElementById("trcRareProductInput")?.focus();
-}
-
-function editTrcRareReason(id) {
-  const form = document.getElementById(`trc-reason-edit-${id}`);
-  if (!form || trcRareMutationBusy) return;
-  form.hidden = !form.hidden;
-  if (!form.hidden) form.elements.reason.focus();
-}
-
-async function saveTrcRareReason(event, id) {
-  event.preventDefault();
-  if (trcRareMutationBusy) return;
-  const form = event.currentTarget;
-  const note = String(form.elements.reason.value || "").trim();
-  const row = currentTrcRareData?.rows?.find(r => Number(r.id) === id);
-  if (!row || !note) { showModal("error", "ยังบันทึกไม่ได้", "กรุณาระบุเหตุผลและตรวจสอบรายการอีกครั้ง"); return; }
-  const btn = form.querySelector('button[type="submit"]');
-  trcRareMutationBusy = true;
-  if (btn) btn.disabled = true;
-  try {
-    await MinimumStockBackend.saveTrcRareTag({ bagNumber: row.bagNumber, productType: row.productType, note });
-    if (!await loadTrcRarePage({ silent: true })) showModal("error", "บันทึกแล้ว แต่โหลดใหม่ไม่สำเร็จ", "กรุณาลองโหลดทะเบียนใหม่ก่อนทำรายการต่อ");
-  } catch (err) { showModal("error", "บันทึกเหตุผลไม่สำเร็จ", err.message); }
-  finally { trcRareMutationBusy = false; if (btn) btn.disabled = false; }
-}
-
-async function submitTrcRareTag(event) {
-  event?.preventDefault?.();
-  if (trcRareMutationBusy) return;
-  const bagInput = document.getElementById("trcRareBagInput");
-  const productInput = document.getElementById("trcRareProductInput");
-  const noteInput = document.getElementById("trcRareNoteInput");
-  const btn = document.getElementById("trcRareSaveBtn");
-  const bagNumber = String(bagInput?.value || "").trim();
-  const productType = String(productInput?.value || "").trim();
-  const note = String(noteInput?.value || "").trim();
-  if (!bagNumber) {
-    bagInput?.focus();
-    return;
-  }
-  if (!productType) {
-    const status = document.getElementById("trcRareInlineStatus");
-    if (status) {
-      status.className = "trc-inline-status is-warning";
-      status.textContent = "กรุณาเลือกผลิตภัณฑ์ก่อนบันทึก";
-    }
-    productInput?.focus();
-    return;
-  }
-  const existing = currentTrcRareData?.rows?.find(row => String(row.bagNumber || "").trim().toUpperCase() === bagNumber.toUpperCase() && String(row.productType || "").trim().toUpperCase() === productType.toUpperCase());
-  if (!note && trcRareHasReason(existing)) {
-    showModal("error", "ถุงนี้มีเหตุผลแล้ว", "ใช้ปุ่มแก้เหตุผลในประวัติเพื่อแก้ไข ไม่บันทึกทับด้วยเหตุผลว่าง");
-    return;
-  }
-  trcRareMutationBusy = true;
-  try {
-    if (btn) { btn.disabled = true; btn.textContent = "กำลังบันทึก..."; }
-    const result = await MinimumStockBackend.saveTrcRareTag({ bagNumber, productType, note });
-    if (!await loadTrcRarePage({ silent: true })) { showModal("error", "บันทึกแล้ว แต่โหลดใหม่ไม่สำเร็จ", "กรุณาลองโหลดทะเบียนใหม่ก่อนทำรายการต่อ"); return; }
-    const nextProduct = document.getElementById("trcRareProductInput");
-    if (nextProduct) nextProduct.value = "";
-    const nextBag = document.getElementById("trcRareBagInput");
-    if (nextBag) { nextBag.value = ""; nextBag.focus(); }
-    const status = document.getElementById("trcRareInlineStatus");
-    if (status) {
-      status.className = "trc-inline-status is-ok";
-      status.textContent = `${result?.updated ? "อัปเดต" : "บันทึก"} ${bagNumber} · ${productType} แล้ว — ยิงถุงต่อไปได้เลย`;
-    }
-  } catch (err) {
-    showModal("error", "บันทึกไม่สำเร็จ", err.message);
-  } finally {
-    trcRareMutationBusy = false;
-    if (btn) { btn.disabled = false; btn.textContent = "บันทึก"; }
-  }
-}
-
-async function removeTrcRareTag(id) {
-  if (trcRareMutationBusy) return;
-  trcRareMutationBusy = true;
-  try {
-    const ok = await showConfirmModal("ยืนยันว่าเป็นเลือดทั่วไป", "ถุงนี้จะออกจากทะเบียนเลือดหายาก / จำเป็น และกลับไปอยู่ใน Routine KPI หาก LIS ระบุว่ามาจากกาชาด ส่วน Audit Log ใช้ตรวจสอบย้อนหลัง", { confirmText: "ยืนยันเลือดทั่วไป" });
-    if (!ok) return;
-    await MinimumStockBackend.removeTrcRareTag(id);
-    if (!await loadTrcRarePage({ silent: true })) showModal("error", "ยกเลิกแล้ว แต่โหลดใหม่ไม่สำเร็จ", "กรุณาลองโหลดทะเบียนใหม่ก่อนทำรายการต่อ");
-  } catch (err) {
-    showModal("error", "ยกเลิกไม่สำเร็จ", err.message);
-  } finally { trcRareMutationBusy = false; }
-}
+function trcClassSaveNormal(i){const r=currentTrcRareData?.rows[i];if(r)trcClassCommit([r],'normal');}
+function trcClassSaveSelected(){const rows=(currentTrcRareData?.rows||[]).filter(r=>r.classification==='pending'&&trcClassSelected.has(trcClassKey(r)));trcClassCommit(rows,'normal');}
+function trcClassSaveRare(event,i){event.preventDefault();const r=currentTrcRareData?.rows[i];const reason=event.target.elements.reason.value.trim();if(!reason){showModal('error','กรุณาระบุเหตุผล','ต้องระบุเหตุผลก่อนบันทึก');return;}if(r)trcClassCommit([r],'rare',reason);}
 
 function scrollToUpload() {
   navigateToPageRoute('upload', document.getElementById('uploadMenuBtn'));

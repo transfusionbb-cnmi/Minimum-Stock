@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "minimum-stock-pwa-v2-9-130-rare-reason";
+const CACHE_NAME = "minimum-stock-pwa-v2-9-131-trc-classification";
 const APP_SHELL = [
   "./",
   "./index.html",

@@ -4313,3 +4313,19 @@ body { font-size:16px; line-height:1.55; }
 .trc-history-filter { display:flex; align-items:center; gap:8px; margin:8px 0; }
 .trc-history-filter select { width:auto; max-width:75%; }
 @media (max-width: 767px) { .trc-row-actions { grid-column:1/-1; justify-content:flex-start; } .trc-row-actions .btn { flex:1; } }
+/* v2.9.131 TRC classification */
+.trc-class-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.trc-class-metric{text-align:left;cursor:pointer;min-width:0;width:100%;border:1px solid #dcebf5;background:#fff;border-radius:16px}
+.trc-class-metric.is-selected{outline:2px solid #339fd1;outline-offset:1px}
+.trc-class-filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr auto;gap:10px;align-items:end}
+.trc-class-filters label{min-width:0;font-size:12px;font-weight:700;color:#41677f}
+.trc-class-filters input,.trc-class-filters select{min-width:0;width:100%}
+.trc-class-buttons,.trc-class-tabs,.trc-class-bulk,.trc-class-pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.trc-class-bulk{margin:8px 0;padding:8px;border:1px solid #dcebf5;border-radius:12px}
+.trc-class-pager{justify-content:center}
+.trc-class-bagline{display:flex;gap:10px;align-items:center;min-width:0;overflow-wrap:anywhere}
+.trc-class-bagline input,.trc-class-bulk input{width:20px;height:20px;accent-color:#2799ca;vertical-align:middle;flex:none}
+.trc-class-row{grid-template-columns:minmax(0,1fr) minmax(130px,.45fr) auto}
+.trc-class-legacy{padding:6px 0;border-top:1px solid #e4edf5;overflow-wrap:anywhere}
+@media(max-width:1100px){.trc-class-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.trc-class-row{grid-template-columns:minmax(0,1fr) minmax(110px,.45fr)}.trc-class-row .trc-row-actions{grid-column:1/-1;justify-content:flex-start}}
+@media(max-width:600px){.trc-class-metrics,.trc-class-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.trc-class-row{grid-template-columns:1fr}.trc-class-filters label:first-child{grid-column:1/-1}.trc-class-row .trc-row-actions{justify-content:stretch}.trc-class-row .trc-row-actions button{flex:1}.trc-class-tabs button{flex:1;white-space:nowrap}.trc-class-metric b{font-size:24px}}

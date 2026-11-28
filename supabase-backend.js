@@ -3082,6 +3082,24 @@
     return data || { schemaReady: true, summary: {}, monthly: [], days: [] };
   }
 
+  async function getTrcClassification() {
+    if (!isConfigured()) throw new Error("ระบบจำแนกต้องใช้ Supabase");
+    const state = await getLisDataState();
+    if (!state.baselineEstablished) throw new Error("ยังไม่มีประวัติ LIS master กรุณาอัปเดต LIS ก่อน");
+    const {data,error} = await getClient().rpc("minimum_stock_trc_class_list_v29131");
+    if (error) throw new Error("โหลดระบบจำแนกไม่สำเร็จ: " + error.message + " | ตรวจสอบ SQL-v2.9.131-TRC-CLASSIFICATION.sql");
+    if (!Array.isArray(data?.rows) || !Array.isArray(data?.legacyRows) || !Array.isArray(data?.legacyUnmatched)) throw new Error("ผลตอบกลับไม่ครบ ไม่สามารถยืนยันยอดได้");
+    return data;
+  }
+  async function saveTrcClassification(items) {
+    if (!isConfigured()) throw new Error("ระบบจำแนกต้องใช้ Supabase");
+    const {data,error} = await getClient().rpc("minimum_stock_trc_class_save_v29131", {p_items:items});
+    if (error) throw new Error(error.message);
+    if (data?.ok !== true || data.saved !== items.length) throw new Error("ยังยืนยันผลบันทึกไม่ได้ กรุณาโหลดใหม่ก่อนทำซ้ำ");
+    clearCachedSnapshotState();
+    return data;
+  }
+
   async function getTrcRareRegistry(limit = 300) {
     if (!isConfigured()) throw new Error("ทะเบียนกาชาดจำเป็นต้องใช้ Supabase");
     const client = getClient();
@@ -3741,6 +3759,8 @@
     getBloodKpiRedCellDependency,
     getHistoricalMinimumDay,
     getTrcMinimumReview,
+    getTrcClassification,
+    saveTrcClassification,
     getTrcRareRegistry,
     saveTrcRareTag,
     removeTrcRareTag,
