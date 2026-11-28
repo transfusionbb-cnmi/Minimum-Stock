@@ -2479,6 +2479,59 @@
     return { ...dashboard, results: checked.results, stockAudit: checked.stockAudit };
   }
 
+  // v2.9.127: read-only planning view; keep the existing Minimum Stock formula intact.
+  function classifyDonationProduct(productType) {
+    const p = String(productType || "").trim().toLowerCase();
+    const lprc = /leukocyte[ -]poor (?:prc|packed red cell)|(^|[^a-z0-9])lprc([^a-z0-9]|$)/i.test(p);
+    const ldprc = /leukocyte[ -]depleted (?:prc|pack(?:ed)? red cell)|(^|[^a-z0-9])ldprc([^a-z0-9]|$)/i.test(p);
+    return lprc === ldprc ? null : (lprc ? "LPRC" : "LDPRC");
+  }
+
+  function buildDonationPlanning(snapshot) {
+    const meta = toDashboard(snapshot);
+    const base = { fileName: meta.fileName || "", calculatedAt: meta.calculatedAt || "" };
+    const fail = reason => ({ ...base, ok: false, reason, rows: [] });
+    if (!snapshot) return fail("ยังไม่มีข้อมูล LIS Snapshot");
+    const records = snapshot.stock_rows ?? snapshot.stockRows;
+    if (!Array.isArray(records) || !records.length) return fail("ไม่พบรายการถุงใน LIS Snapshot จึงไม่สามารถยืนยันยอดแยกชนิดได้");
+    const groups = ["A", "B", "O", "AB"];
+    const types = ["LPRC", "LDPRC"];
+    const mapped = [];
+    const seen = new Map();
+    for (const record of records) {
+      const type = String(record?.type || "").trim();
+      const status = normalizeCurrentStockStatus(record?.status);
+      const bag = normalizeBagKey(record?.bagNumber);
+      const group = String(record?.bloodGroup || "").trim();
+      if (isSplitSubunitBagNumber(bag) || status === "OTHER") { mapped.push(record); continue; }
+      const split = classifyDonationProduct(record?.productType);
+      if (type !== "LPRC / LDPRC") {
+        if (split || matchProductGroup(record?.productType)?.key === "PRC") return fail("พบ ProductType เม็ดเลือดแดงไม่สอดคล้องกับกลุ่มใน Snapshot");
+        mapped.push(record); continue;
+      }
+      if (!split || !bag || !groups.includes(group)) return fail("พบถุง LPRC / LDPRC ที่แยก ProductType, หมู่เลือด หรือเลขถุงไม่ได้ กรุณาตรวจสอบ LIS ล่าสุด");
+      const key = `${group}||${bag.replace(/\.00$/, "")}`;
+      if (seen.has(key) && seen.get(key) !== split) return fail("พบเลขถุงซ้ำที่ระบุทั้ง LPRC และ LDPRC กรุณาตรวจสอบ LIS ล่าสุด");
+      seen.set(key, split);
+      mapped.push({ ...record, type: split, bloodGroup: group });
+    }
+    // Reuse the original deduplication, status and location rules, with only the PRC type split.
+    const results = types.flatMap(type => groups.map(bloodGroup => ({ type, bloodGroup, minimumStock: 0 })));
+    const checked = reconcileDashboardCurrentStock({ results, stock_rows: mapped });
+    if (!checked.stockAudit.verified) return fail(checked.stockAudit.reason);
+    return { ...base, ok: true, rows: checked.results.map(row => ({
+      type: row.type, bloodGroup: row.bloodGroup, available: row.netAvailable,
+      pending: row.pendingScreening, patient: row.patientManual,
+      total: row.netAvailable + row.pendingScreening
+    })) };
+  }
+
+  async function getDonationPlanning() {
+    if (!isConfigured()) throw new Error("หน้าวางแผนบริจาคต้องเชื่อมต่อ Supabase");
+    const snapshot = await getLatestSnapshot({ full: true, forceRefresh: true });
+    return buildDonationPlanning(snapshot);
+  }
+
   async function getMobilePlanning(options = {}) {
     const selectedDate = options.selectedDate || todayYmd();
     const planDays = Number(options.planDays || 14);
@@ -3707,6 +3760,7 @@
     getAuditLogs,
     uploadExcel,
     getDashboard,
+    getDonationPlanning,
     getMobilePlanning,
     getOutreachAnalysis,
     getOutreachFilterBootstrap,
@@ -3744,6 +3798,7 @@
       parseExcelFile,
       calculateMinimumStock,
       reconcileDashboardCurrentStock,
+      buildDonationPlanning,
       buildLatestStockDetail,
       buildLatestUsageHistory,
       buildLatestInHistory,

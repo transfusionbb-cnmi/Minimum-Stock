@@ -162,6 +162,9 @@ const WEB_APP_URL = (window.MINIMUM_STOCK_CONFIG && window.MINIMUM_STOCK_CONFIG.
         saveDashboardCache(refreshedData);
         renderDashboard(refreshedData);
 
+        if (document.getElementById("page-donation")?.classList.contains("active")) {
+          loadDonationPlanning();
+        }
         if (document.getElementById("page-mobile")?.classList.contains("active")) {
           loadMobilePlanning();
         }
@@ -393,6 +396,8 @@ function clearMinimumStockCacheNow() {
 }
 
 function renderEmptyDashboardAfterClear() {
+  donationLoadSequence++;
+  renderDonationPlanning({ ok:false, reason:"ยังไม่มีข้อมูล กรุณาอัปเดต LIS" });
   const topDashboard = document.getElementById("topDashboard");
   const expiryRiskDashboard = document.getElementById("expiryRiskDashboard");
   const mobilePlanningDashboard = document.getElementById("mobilePlanningDashboard");
@@ -467,6 +472,42 @@ function renderDashboard(data) {
   `;
 
   renderTabContent();
+}
+
+// Donation room: display aggregate counts only, never donor or patient identifiers.
+let donationLoadSequence = 0;
+function renderDonationPlanning(data) {
+  const box = document.getElementById("donationDashboard");
+  if (!box) return;
+  const time = data?.calculatedAt ? formatDisplayDateTime(data.calculatedAt) : "—";
+  const snapshotDate = new Date(data?.calculatedAt || "");
+  const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+  const isToday = !isNaN(snapshotDate) && snapshotDate.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }) === todayKey;
+  const header = `<div class="simple-page-head"><div><div class="page-kicker">DONATION PLANNING</div><h1>วันนี้เจาะอะไรดี</h1><div class="page-subline">ข้อมูลสำหรับห้องบริจาคโลหิต · LIS ล่าสุด ${escapeOutreachHtml(time)} · ${escapeOutreachHtml(data?.fileName || "—")}</div></div><button type="button" class="btn btn-main no-print" onclick="loadDonationPlanning()">รีเฟรชข้อมูล</button></div>`;
+  if (!data?.ok) {
+    box.innerHTML = header + `<div class="simple-panel"><h3>ยังไม่สามารถแสดงยอดได้</h3><p class="mb-0">${escapeOutreachHtml(data?.reason || "กำลังอ่านข้อมูล LIS ล่าสุด...")}</p></div>`;
+    return;
+  }
+  const table = type => {
+    const rows = data.rows.filter(row => row.type === type);
+    const cells = r => `<td class="text-end fw-bold">${r.available}</td><td class="text-end">${r.pending}</td><td class="text-end">${r.patient}</td><td class="text-end donation-total">${r.total}</td>`;
+    const totals = rows.reduce((a,r) => ({ available:a.available+r.available,pending:a.pending+r.pending,patient:a.patient+r.patient,total:a.total+r.total }), {available:0,pending:0,patient:0,total:0});
+    return `<section class="donation-component mb-3"><div class="donation-component-heading"><h2>${type}</h2><span class="small-muted">หน่วย: ถุง</span></div><div class="simple-table-card donation-table-wrap"><table class="table align-middle mb-0 simple-table donation-table" aria-label="${type}"><thead><tr><th scope="col">หมู่เลือด</th><th scope="col" class="text-end">พร้อมใช้จริง</th><th scope="col" class="text-end">รอตรวจ</th><th scope="col" class="text-end">Patient<br>(ไม่นับ)</th><th scope="col" class="text-end donation-total">รวม<br>พร้อมใช้ + รอตรวจ</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${r.bloodGroup}</th>${cells(r)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">รวม</th>${cells(totals)}</tr></tfoot></table></div></section>`;
+  };
+  box.innerHTML = header + `${!isToday ? '<div class="attention-strip mb-3"><strong>ยังไม่ใช่ข้อมูลอัปเดตวันนี้</strong><span> กรุณาตรวจสอบเวลา LIS ก่อนใช้วางแผนเจาะ</span></div>' : ''}<div class="simple-panel mb-3"><b>รวมเพื่อวางแผน = พร้อมใช้จริง + รอตรวจ</b><div class="small-muted mt-1">ใช้ดูจำนวนถุงในแต่ละหมู่เลือดเพื่อประกอบการวางแผนบริจาค ไม่ใช่จำนวนพร้อมจ่ายจริง · ไม่รวม Patient, ถุงจอง/ReadyToIssue, LR และถุงย่อยตามเกณฑ์สต๊อกเดิม</div></div>${table("LPRC")}${table("LDPRC")}<div class="small-muted">Patient (ไม่นับ) ใช้เกณฑ์เดียวกับหน้าสต๊อกขั้นต่ำ คือ Available ที่ Location Patient · รอตรวจ คือ In Screening Process / Quarantine ที่ Blood Bank · ยังไม่ได้กำหนดเป้าขั้นต่ำแยกชนิด</div>`;
+}
+
+async function loadDonationPlanning() {
+  const box = document.getElementById("donationDashboard");
+  if (!box) return;
+  const sequence = ++donationLoadSequence;
+  box.innerHTML = '<div class="simple-panel" role="status">กำลังโหลดข้อมูล LIS ล่าสุดสำหรับห้องบริจาคโลหิต...</div>';
+  try {
+    const data = await MinimumStockBackend.getDonationPlanning();
+    if (sequence === donationLoadSequence) renderDonationPlanning(data);
+  } catch (err) {
+    if (sequence === donationLoadSequence) renderDonationPlanning({ ok:false, reason:err.message || "โหลดข้อมูลไม่สำเร็จ" });
+  }
 }
 
 function getTypeClass(type) {
@@ -3113,6 +3154,7 @@ function openKpiRoute(route, btn, event) {
 const APP_PAGE_ROUTES = {
   upload: '#/upload',
   minimum: '#/stock',
+  donation: '#/donation',
   expiry: '#/expiry',
   mobile: '#/mobile',
   'mini-cqi': '#/cqi/mini-mobile',
@@ -3127,6 +3169,7 @@ const APP_PAGE_ROUTES = {
 const APP_ROUTE_ALIASES = new Map([
   ['upload', 'upload'], ['lis', 'upload'],
   ['stock', 'minimum'], ['minimum', 'minimum'],
+  ['donation', 'donation'],
   ['expiry', 'expiry'], ['near-expiry', 'expiry'],
   ['mobile', 'mobile'], ['mobile-unit', 'mobile'],
   ['cqi/mini-mobile','mini-cqi'],
@@ -6416,6 +6459,10 @@ function formatDisplayDateTime(value) {
 
 if (page === 'mini-cqi') {
   loadMiniCqi();
+}
+
+if (page === "donation") {
+  loadDonationPlanning();
 }
 
 if (page === "expiry") {

@@ -4231,3 +4231,20 @@ body { font-size:16px; line-height:1.55; }
 .waste-section-subline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#6c8193;font-size:12px;line-height:1.4}
 .waste-section-subline .waste-status{font-size:11px;flex:none}
 @media print{.waste-section-subline .waste-status{border:1px solid currentColor}}
+
+/* v2.9.127 — Donation planning, scoped to the new route */
+#page-donation .donation-component-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:16px 0 8px; }
+#page-donation .donation-component-heading h2 { font-size:22px; font-weight:800; margin:0; }
+#page-donation .donation-table-wrap { overflow-x:auto; }
+#page-donation .donation-table th, #page-donation .donation-table td { vertical-align:middle; }
+#page-donation .donation-table tbody th, #page-donation .donation-table tfoot th { padding:13px 14px; }
+#page-donation .donation-table .donation-total { background:#e8f5fd; color:#174b70; font-weight:800; }
+#page-donation .donation-table tfoot { background:#f4f8fb; font-weight:800; }
+#page-donation .donation-table td { font-variant-numeric:tabular-nums; }
+@media(max-width:600px) {
+  #page-donation .donation-table { table-layout:fixed; width:100%; min-width:0; }
+  #page-donation .donation-table th, #page-donation .donation-table td { padding:9px 4px; font-size:12px; white-space:normal; overflow-wrap:anywhere; }
+  #page-donation .donation-table tbody th, #page-donation .donation-table tfoot th { padding:9px 4px; }
+  #page-donation .donation-table th:first-child { width:15%; }
+  #page-donation .donation-table th:last-child { width:25%; }
+}
