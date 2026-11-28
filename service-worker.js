@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "minimum-stock-pwa-v2-9-128-patient-exclusion";
+const CACHE_NAME = "minimum-stock-pwa-v2-9-129-clean-ui";
 const APP_SHELL = [
   "./",
   "./index.html",

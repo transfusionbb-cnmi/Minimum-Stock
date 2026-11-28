@@ -68,7 +68,7 @@ const WEB_APP_URL = (window.MINIMUM_STOCK_CONFIG && window.MINIMUM_STOCK_CONFIG.
           box.innerHTML = `
             <div class="upload-rule-badge">ฐานย้อนหลังพร้อมแล้ว</div>
             <div class="fw-bold mt-2">ครั้งต่อไปใช้ไฟล์ LIS ย้อนหลังอย่างน้อย 2 ปี</div>
-            <div class="small-muted mt-1">มากกว่า 2 ปีอัปโหลดได้ · ระบบจะอัปเดตถุงเดิมและเพิ่มถุงใหม่ โดยไม่ลบประวัติเก่า</div>
+            <details class="ui-help "><summary>รายละเอียดไฟล์ LIS</summary><div class="ui-help-body">มากกว่า 2 ปีอัปโหลดได้ · ระบบจะอัปเดตถุงเดิมและเพิ่มถุงใหม่ โดยไม่ลบประวัติเก่า</div></details>
             ${latest.file_name ? `<div class="small-muted mt-2">อัปเดตล่าสุด: <b>${latest.file_name}</b></div>` : ""}
           `;
         } else {
@@ -283,7 +283,7 @@ let currentOutreachTrendYear = new Date().getFullYear();
 let currentOutreachTrendData = null;
 let currentBloodKpiData = null;
 let currentTrcRareData = null;
-const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-128-patient-exclusion";
+const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-129-clean-ui";
 const DASHBOARD_CACHE_KEY = `minimumStock.${APP_VERSION}.dashboard.summary`;
 const MOBILE_CACHE_KEY = `minimumStock.${APP_VERSION}.mobile.latest`;
 const EXPIRY_CACHE_KEY = `minimumStock.${APP_VERSION}.expiry.latest`;
@@ -439,13 +439,13 @@ function renderDashboard(data) {
     <div class="simple-page-head">
       <div>
         <div class="page-kicker">STOCK TODAY</div>
-        <h1>สต๊อกที่ควรมีวันนี้</h1>
-        <div class="page-subline">อัปเดต ${formatDisplayDateTime(data.calculatedAt) || "-"} · ${escapeOutreachHtml(data.fileName || "-")}</div>
+        <h1 class="ui-heading ui-stock">สต๊อกที่ควรมีวันนี้</h1>
+        <div class="page-subline">อัปเดต ${formatDisplayDateTime(data.calculatedAt) || "-"}</div>
       </div>
-      <button class="btn btn-main no-print" onclick="scrollToUpload()">อัปเดต LIS</button>
+      <button class="btn btn-main no-print ui-action ui-upload" onclick="scrollToUpload()">อัปเดต LIS</button>
     </div>
 
-    <div class="small-muted mb-2">${escapeOutreachHtml(auditHint)}</div>
+    ${incompleteStock ? `<div class="small-muted mb-2">${escapeOutreachHtml(auditHint)}</div>` : `<div class="ui-verified"><span class="ui-inline-icon ui-check" aria-hidden="true"></span> ตรวจรายการถุงแล้ว · ไม่นับ Patient</div>`}
 
     <div class="simple-kpi-grid">
       <div class="simple-kpi is-alert"><span>ควรเติม</span><strong>${needItems.length}</strong><small>รายการ</small></div>
@@ -467,6 +467,7 @@ function renderDashboard(data) {
       `).join("")}
     </div>
     <div id="tabContent"></div>
+    <details class="ui-help "><summary>รายละเอียดข้อมูล LIS</summary><div class="ui-help-body"><div>ไฟล์: ${escapeOutreachHtml(data.fileName || "-")}</div><div>${escapeOutreachHtml(auditHint)}</div></div></details>
 
     ${overstockItems.length ? `<details class="simple-details mt-3"><summary>ดูรายการที่ stock สูงมาก (${overstockItems.length})</summary><div class="pt-3">${renderPriorityList(overstockItems, "ไม่มีรายการ")}</div></details>` : ""}
   `;
@@ -483,7 +484,7 @@ function renderDonationPlanning(data) {
   const snapshotDate = new Date(data?.calculatedAt || "");
   const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
   const isToday = !isNaN(snapshotDate) && snapshotDate.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" }) === todayKey;
-  const header = `<div class="simple-page-head"><div><div class="page-kicker">DONATION PLANNING</div><h1>วันนี้เจาะอะไรดี</h1><div class="page-subline">ข้อมูลสำหรับห้องบริจาคโลหิต · LIS ล่าสุด ${escapeOutreachHtml(time)} · ${escapeOutreachHtml(data?.fileName || "—")}</div></div><button type="button" class="btn btn-main no-print" onclick="loadDonationPlanning()">รีเฟรชข้อมูล</button></div>`;
+  const header = `<div class="simple-page-head"><div><div class="page-kicker">DONATION PLANNING</div><h1 class="ui-heading ui-drop">วันนี้เจาะอะไรดี</h1><div class="page-subline">LIS ล่าสุด ${escapeOutreachHtml(time)}</div></div><button type="button" class="btn btn-main no-print ui-action ui-refresh" onclick="loadDonationPlanning()">รีเฟรชข้อมูล</button></div>`;
   if (!data?.ok) {
     box.innerHTML = header + `<div class="simple-panel"><h3>ยังไม่สามารถแสดงยอดได้</h3><p class="mb-0">${escapeOutreachHtml(data?.reason || "กำลังอ่านข้อมูล LIS ล่าสุด...")}</p></div>`;
     return;
@@ -494,7 +495,7 @@ function renderDonationPlanning(data) {
     const totals = rows.reduce((a,r) => ({ gross:a.gross+r.gross,available:a.available+r.available,pending:a.pending+r.pending,patient:a.patient+r.patient,total:a.total+r.total }), {gross:0,available:0,pending:0,patient:0,total:0});
     return `<section class="donation-component mb-3"><div class="donation-component-heading"><h2>${type}</h2><span class="small-muted">หน่วย: ถุง</span></div><div class="simple-table-card donation-table-wrap"><table class="table align-middle mb-0 simple-table donation-table" aria-label="${type}"><thead><tr><th scope="col">หมู่เลือด</th><th scope="col" class="text-end">ก่อนหัก<br>Patient</th><th scope="col" class="text-end">หัก Patient<br>(ไม่นับ)</th><th scope="col" class="text-end">พร้อมใช้จริง</th><th scope="col" class="text-end">รอตรวจ</th><th scope="col" class="text-end donation-total">รวม<br>พร้อมใช้ + รอตรวจ</th></tr></thead><tbody>${rows.map(r=>`<tr><th scope="row">${r.bloodGroup}</th>${cells(r)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">รวม</th>${cells(totals)}</tr></tfoot></table></div></section>`;
   };
-  box.innerHTML = header + `${!isToday ? '<div class="attention-strip mb-3"><strong>ยังไม่ใช่ข้อมูลอัปเดตวันนี้</strong><span> กรุณาตรวจสอบเวลา LIS ก่อนใช้วางแผนเจาะ</span></div>' : ''}<div class="simple-panel mb-3"><b>พร้อมใช้จริง = ก่อนหัก Patient − Patient · รวมเพื่อวางแผน = พร้อมใช้จริง + รอตรวจ</b><div class="small-muted mt-1">ใช้ดูจำนวนถุงในแต่ละหมู่เลือดเพื่อประกอบการวางแผนบริจาค ไม่ใช่จำนวนพร้อมจ่ายจริง · ไม่รวม Patient, ถุงจอง/ReadyToIssue, LR และถุงย่อยตามเกณฑ์สต๊อกเดิม</div></div>${table("LPRC")}${table("LDPRC")}<div class="small-muted">ก่อนหัก Patient = ถุง Available ที่ Blood Bank + ถุง Location Patient ในสถานะสต๊อกปัจจุบัน · หัก Patient เพียงครั้งเดียวทุกสถานะสต๊อก · รอตรวจ คือ In Screening Process / Quarantine ที่ Blood Bank · ยังไม่ได้กำหนดเป้าขั้นต่ำแยกชนิด</div>`;
+  box.innerHTML = header + `${!isToday ? '<div class="attention-strip mb-3"><strong>ยังไม่ใช่ข้อมูลอัปเดตวันนี้</strong><span> กรุณาตรวจสอบเวลา LIS ก่อนใช้วางแผนเจาะ</span></div>' : ''}<div class="ui-verified ui-planning"><span class="ui-inline-icon ui-info" aria-hidden="true"></span> ยอดวางแผน = พร้อมใช้จริง + รอตรวจ (ไม่ใช่ยอดพร้อมจ่าย)</div>${table("LPRC")}${table("LDPRC")}<details class="ui-help "><summary>วิธีอ่านยอดและสูตรนับถุง</summary><div class="ui-help-body"><div>ไฟล์ LIS: ${escapeOutreachHtml(data?.fileName || "—")}</div><div>พร้อมใช้จริง = ก่อนหัก Patient − Patient · รวมเพื่อวางแผน = พร้อมใช้จริง + รอตรวจ</div><div>ใช้ดูจำนวนถุงในแต่ละหมู่เลือดเพื่อประกอบการวางแผนบริจาค ไม่ใช่จำนวนพร้อมจ่ายจริง · ไม่รวม Patient, ถุงจอง/ReadyToIssue, LR และถุงย่อยตามเกณฑ์สต๊อกเดิม</div><div>ก่อนหัก Patient = ถุง Available ที่ Blood Bank + ถุง Location Patient ในสถานะสต๊อกปัจจุบัน · หัก Patient เพียงครั้งเดียวทุกสถานะสต๊อก · รอตรวจ คือ In Screening Process / Quarantine ที่ Blood Bank · ยังไม่ได้กำหนดเป้าขั้นต่ำแยกชนิด</div></div></details>`;
 }
 
 async function loadDonationPlanning() {
@@ -674,7 +675,7 @@ function renderTabContent() {
             <td class="text-end fw-bold">${valueOrDash(r, "netAvailable")}</td>
             <td class="text-end">${valueOrDash(r, "pendingScreening")}</td>
             <td class="text-end fw-bold ${Number(r.gap || 0) < 0 ? "text-danger" : ""}">${r.stockVerified === false || r.gap == null ? "—" : `${Number(r.gap) > 0 ? "+" : ""}${r.gap}`}</td>
-            <td><span class="action-pill ${getAlertClass(r.alertLevel)}">${statusText(r)}</span></td>
+            <td><span class="action-pill ui-stock-status ${getAlertClass(r.alertLevel)} ${r.stockVerified === false || String(r.alertLevel).toLowerCase() === 'unverified' ? 'ui-unverified' : ''}">${statusText(r)}</span></td>
           </tr>`).join("")}</tbody>
       </table>
     </div>
@@ -682,7 +683,7 @@ function renderTabContent() {
     <div class="mobile-stock-cards simple-mobile-cards">
       ${filtered.map(r => `
         <div class="stock-mobile-card">
-          <div class="stock-mobile-head"><div class="fs-3 fw-bold">Group ${r.bloodGroup}</div><span class="action-pill ${getAlertClass(r.alertLevel)}">${statusText(r)}</span></div>
+          <div class="stock-mobile-head"><div class="fs-3 fw-bold">Group ${r.bloodGroup}</div><span class="action-pill ui-stock-status ${getAlertClass(r.alertLevel)} ${r.stockVerified === false || String(r.alertLevel).toLowerCase() === 'unverified' ? 'ui-unverified' : ''}">${statusText(r)}</span></div>
           <div class="stock-mobile-grid simple-4-grid">
             <div class="stock-mobile-item"><div class="stock-mobile-label">ควรมี</div><div class="stock-mobile-value">${r.minimumStock ?? 0}</div></div>
             <div class="stock-mobile-item"><div class="stock-mobile-label">พร้อมใช้จริง</div><div class="stock-mobile-value">${valueOrDash(r, "netAvailable")}</div></div>
@@ -836,12 +837,12 @@ function renderMobilePlanning(data) {
     <div class="simple-page-head">
       <div>
         <div class="page-kicker">MOBILE PLAN</div>
-        <h1>ควรออกหน่วยเพิ่มไหม?</h1>
-        <div class="page-subline">เลือกวันที่ แล้วระบบเทียบ stock กับการใช้ย้อนหลังให้</div>
+        <h1 class="ui-heading ui-mobile">ควรออกหน่วยเพิ่มไหม?</h1>
+        
       </div>
       <div class="date-action-box">
         <input id="mobilePlanDate" type="date" class="mobile-date-input" value="${targetMobileDate}" />
-        <button class="btn btn-main" onclick="loadMobilePlanning()">คำนวณ</button>
+        <button class="btn btn-main ui-action ui-calc" onclick="loadMobilePlanning()">คำนวณ</button>
       </div>
     </div>
 
@@ -871,7 +872,7 @@ function renderMobilePlanning(data) {
 
     <details class="simple-details mt-3">
       <summary>ดูวิธีคำนวณและตารางละเอียด</summary>
-      <div class="pt-3 small-muted mb-2">ใช้ stock ปัจจุบัน + การใช้ย้อนหลัง + การจัดหาเองช่วงเดียวกันปีก่อน เพื่อช่วยวางแผน ไม่ได้แทนการตัดสินใจหน้างาน</div>
+      <div class="pt-3 small-muted mb-2">เลือกวันที่ แล้วระบบเทียบ stock กับการใช้ย้อนหลังให้ · ใช้ stock ปัจจุบัน + การใช้ย้อนหลัง + การจัดหาเองช่วงเดียวกันปีก่อน เพื่อช่วยวางแผน ไม่ได้แทนการตัดสินใจหน้างาน</div>
       <div class="table-responsive"><table class="table table-sm align-middle mb-0 technical-table"><thead><tr><th>Group</th><th>ใช้ได้ตอนนี้</th><th>คาดว่าจะใช้</th><th>หาได้เอง</th><th>คาดว่าจะเหลือ</th><th>ควรออกเพิ่ม</th><th>CNMI</th><th>TRC</th></tr></thead><tbody>${renderMobilePlanningRows(prcRows)}</tbody></table></div>
     </details>
   `;
@@ -1124,15 +1125,12 @@ function renderExpiryRisk(data, days) {
   holder.innerHTML = `
     <div class="simple-page-head">
       <div>
-        <h1>ควรใช้ถุงไหนก่อน?</h1>
-        <div class="page-subline">หน้านี้ใช้ดูเลือดที่กำลังหมดอายุ เพื่อช่วยจัดลำดับใช้ก่อนและลดการทิ้ง</div>
+        <h1 class="ui-heading ui-clock">ควรใช้ถุงไหนก่อน?</h1>
+        
       </div>
     </div>
 
-    <div class="purpose-card mb-3">
-      <div class="purpose-icon">◷</div>
-      <div><strong>วิธีใช้หน้านี้</strong><span>เลือกช่วงวัน แล้วดูรายการบนสุดก่อน ยิ่งเหลือวันน้อยยิ่งควรจัดลำดับใช้ก่อน</span></div>
-    </div>
+    <details class="ui-help "><summary>วิธีอ่านรายการใกล้หมดอายุ</summary><div class="ui-help-body">หน้านี้ใช้ดูเลือดที่กำลังหมดอายุ เพื่อช่วยจัดลำดับใช้ก่อนและลดการทิ้ง · เลือกช่วงวัน แล้วดูรายการบนสุดก่อน ยิ่งเหลือวันน้อยยิ่งควรจัดลำดับใช้ก่อน</div></details>
 
     <div class="simple-kpi-grid expiry-quick-grid">
       <div class="simple-kpi ${within1 ? "is-alert" : "is-good"}"><span>ภายใน 1 วัน</span><strong>${within1}</strong><small>รายการ</small></div>
@@ -1141,7 +1139,7 @@ function renderExpiryRisk(data, days) {
     </div>
 
     <div class="choice-row mb-3">
-      <span class="choice-label">แสดงรายการที่จะหมดอายุภายใน</span>
+      <span class="choice-label">หมดอายุภายใน</span>
       ${[1,3,5,7,14,30].map(d => `<button class="plan-btn expiry-day-btn ${Number(days)===d?"active":""}" data-days="${d}" onclick="setExpiryDays(${d})">${d} วัน</button>`).join("")}
     </div>
 
@@ -1930,16 +1928,16 @@ function renderOutreachAnalysis() {
     <div class="outreach-report-shell ${data.reportLoaded ? "is-loaded" : "is-waiting"}">
       <div class="simple-page-head">
         <div>
-          <h1>ผลถุงเลือด</h1>
+          <h1 class="ui-heading ui-chart">ผลถุงเลือด</h1>
           <div class="page-subline">อัปเดต ${escapeOutreachHtml(formatDisplayDateTime(data.calculatedAt) || "-")}</div>
         </div>
         <div class="compact-actions no-print">
-          ${data.reportLoaded ? `<button id="outreachExportCsvBtn" class="btn btn-light" type="button" onclick="exportOutreachCsv()">CSV</button><button id="outreachExportExcelBtn" class="btn btn-light" type="button" onclick="exportOutreachExcel()">Excel</button><button class="btn btn-main" type="button" onclick="printOutreachReport()">PDF</button>` : ``}
+          ${data.reportLoaded ? `<button id="outreachExportCsvBtn" class="btn btn-light ui-action ui-download" type="button" onclick="exportOutreachCsv()">CSV</button><button id="outreachExportExcelBtn" class="btn btn-light ui-action ui-download" type="button" onclick="exportOutreachExcel()">Excel</button><button class="btn btn-main ui-action ui-print" type="button" onclick="printOutreachReport()">PDF</button>` : ``}
         </div>
       </div>
 
       <div class="simple-panel outreach-kpi-filter-panel mb-3 no-print">
-        <div class="panel-heading-row outreach-kpi-filter-head"><div><h3>ตัวกรองข้อมูล</h3><small class="small-muted">เลือกช่วงเวลา แล้วกดแสดงผล · ตัวกรองที่ไม่ได้เลือกหมายถึงทุกค่า</small></div></div>
+        <div class="panel-heading-row outreach-kpi-filter-head"><div><h3>ตัวกรองข้อมูล</h3><details class="ui-help "><summary>วิธีใช้ตัวกรอง</summary><div class="ui-help-body">เลือกช่วงเวลา แล้วกดแสดงผล · ตัวกรองที่ไม่ได้เลือกหมายถึงทุกค่า</div></details></div></div>
         <div class="outreach-filter-grid">
           <div class="outreach-range-pair">
             <div class="outreach-range-head">
@@ -1983,8 +1981,8 @@ function renderOutreachAnalysis() {
         <div class="outreach-kpi-filter-footer">
           <div id="outreachFilterLoading" class="small-muted" style="display:none;">กำลังคำนวณ...</div>
           <div class="d-flex gap-2 ms-auto">
-            <button class="btn btn-light" type="button" onclick="resetOutreachFilters()">ล้างตัวกรอง</button>
-            <button class="btn btn-main" type="button" onclick="applyOutreachFilters()">แสดงผล</button>
+            <button class="btn btn-light ui-action ui-refresh" type="button" onclick="resetOutreachFilters()">ล้างตัวกรอง</button>
+            <button class="btn btn-main ui-action ui-filter" type="button" onclick="applyOutreachFilters()">แสดงผล</button>
           </div>
         </div>
       </div>
@@ -3551,7 +3549,7 @@ function renderKpiInlineFilterPanel(route, bootstrap, preset = {}) {
   const fromParts = outreachMonthParts(preset.dateFrom || '', '');
   const toParts = outreachMonthParts(preset.dateTo || '', '');
   return `<div class="simple-panel kpi-inline-filter-panel no-print">
-    <div class="panel-heading-row kpi-inline-filter-head"><div><h3>ตัวกรองข้อมูล</h3><small class="small-muted">เลือกช่วงเวลา แล้วกดแสดงผล · ตัวกรองที่ไม่ได้เลือกหมายถึงทุกค่า</small></div></div>
+    <div class="panel-heading-row kpi-inline-filter-head"><div><h3>ตัวกรองข้อมูล</h3><details class="ui-help "><summary>วิธีใช้ตัวกรอง</summary><div class="ui-help-body">เลือกช่วงเวลา แล้วกดแสดงผล · ตัวกรองที่ไม่ได้เลือกหมายถึงทุกค่า</div></details></div></div>
     <div class="kpi-filter-grid">
       <div class="outreach-range-pair kpi-range-pair">
         <div class="outreach-range-head">
@@ -4124,7 +4122,7 @@ function renderKpiReadStrip(title, text, tone = 'info') {
 }
 
 function renderKpiInfoDetails(title, html) {
-  return `<details class="kpi-info-details no-print"><summary>ⓘ ${escapeOutreachHtml(title || 'รายละเอียด')}</summary><div class="kpi-info-details-body">${html || ''}</div></details>`;
+  return `<details class="kpi-info-details ui-help no-print"><summary>${escapeOutreachHtml(title || 'รายละเอียด')}</summary><div class="kpi-info-details-body">${html || ''}</div></details>`;
 }
 
 function getKpiTopRow(rows, valueKey, ascending = false) {
@@ -5183,7 +5181,7 @@ function renderBloodKpiPage(data) {
   box.innerHTML = `
     <div class="kpi-blood-shell">
       <div class="simple-page-head mt-2">
-        <div><h1>ภาพรวม KPI</h1></div>
+        <div><h1 class="ui-heading ui-chart">ภาพรวม KPI</h1></div>
         <div class="d-flex gap-2 align-items-end flex-wrap no-print">
           <label class="outreach-filter-item mb-0">ปีที่ดู
             <select class="form-select kpi-year-select" onchange="loadBloodKpiPage(this.value)">${yearOptions}</select>
@@ -6217,7 +6215,7 @@ async function loadTrcRarePage(options = {}) {
     renderTrcRarePage(data);
     window.setTimeout(() => document.getElementById("trcRareBagInput")?.focus(), 80);
   } catch (err) {
-    box.innerHTML = `<div class="trc-rare-shell"><div class="simple-page-head mt-2"><div><h1>เลือดหายาก / ภาวะจำเป็น</h1><div class="page-subline">Rare / Ag-matched / Rh Negative · แยกจาก Routine KPI</div></div></div><div class="simple-panel"><h4 class="fw-bold mb-2">ยังเปิดทะเบียนไม่ได้</h4><div class="small-muted">${escapeOutreachHtml(err.message)}</div></div></div>`;
+    box.innerHTML = `<div class="trc-rare-shell"><div class="simple-page-head mt-2"><div><h1 class="ui-heading ui-drop">เลือดหายาก / ภาวะจำเป็น</h1><div class="page-subline">Rare / Ag-matched / Rh Negative · แยกจาก Routine KPI</div></div></div><div class="simple-panel"><h4 class="fw-bold mb-2">ยังเปิดทะเบียนไม่ได้</h4><div class="small-muted">${escapeOutreachHtml(err.message)}</div></div></div>`;
   }
 }
 
@@ -6253,8 +6251,8 @@ function renderTrcRarePage(data) {
     <div class="trc-rare-shell">
       <div class="simple-page-head trc-page-head mt-2">
         <div>
-          <h1>เลือดหายาก / ภาวะจำเป็น</h1>
-          <div class="page-subline">บันทึกถุงที่จำเป็นต้องพึ่งสภากาชาดไทยเพราะ Rare / Ag-matched / Rh Negative โดยแยกออกจาก Routine KPI</div>
+          <h1 class="ui-heading ui-drop">เลือดหายาก / ภาวะจำเป็น</h1>
+          <details class="ui-help "><summary>ขอบเขตทะเบียน</summary><div class="ui-help-body">บันทึกถุงที่จำเป็นต้องพึ่งสภากาชาดไทยเพราะ Rare / Ag-matched / Rh Negative โดยแยกออกจาก Routine KPI</div></details>
         </div>
         <div class="trc-head-actions no-print">
           <span class="trc-scope-chip">Rare / Ag-matched / Rh Negative</span>
@@ -6264,7 +6262,7 @@ function renderTrcRarePage(data) {
 
       <div class="trc-compact-notes mb-3">
         <span class="trc-note-chip is-warning">ใช้เฉพาะกรณีจำเป็นทางคลินิก ไม่ใช่สต๊อก Routine ไม่พอ</span>
-        <span class="trc-note-chip">เมื่อ LIS ยืนยันว่ามาจากกาชาด ระบบจะแยกออกจาก Routine KPI</span>
+        <details class="ui-help "><summary>เงื่อนไข Routine KPI</summary><div class="ui-help-body">เมื่อ LIS ยืนยันว่ามาจากกาชาด ระบบจะแยกออกจาก Routine KPI</div></details>
       </div>
 
       <div class="trc-rare-grid mb-3">

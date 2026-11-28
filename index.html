@@ -10,8 +10,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Blood Stock" />
-  <link rel="manifest" href="manifest.webmanifest?v=20261128-v2-9-128-patient-exclusion" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261128-v2-9-128-patient-exclusion" />
+  <link rel="manifest" href="manifest.webmanifest?v=20261128-v2-9-129-clean-ui" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261128-v2-9-129-clean-ui" />
 
 
   <script>
@@ -19,7 +19,7 @@
       "use strict";
 
       // เปลี่ยนเลขนี้ทุกครั้งที่ออก ZIP ใหม่ เพื่อให้เครื่องผู้ใช้เริ่มเหมือนแอพใหม่
-      const APP_VERSION = "20261128-v2-9-128-patient-exclusion";
+      const APP_VERSION = "20261128-v2-9-129-clean-ui";
       const VERSION_KEY = "minimumStock.__appVersion";
       const FORCE_RESET = /[?&](fresh|reset|clearCache)=1/i.test(window.location.search);
 
@@ -77,7 +77,7 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="style.css?v=20261128-v2-9-128-patient-exclusion">
+  <link rel="stylesheet" href="style.css?v=20261128-v2-9-129-clean-ui">
 </head>
 
 <body>
@@ -233,8 +233,8 @@
       <div class="simple-page-head mt-2">
         <div>
           <div class="page-kicker">UPDATE DATA</div>
-          <h1>อัปเดตข้อมูลจาก LIS</h1>
-          <div class="page-subline">เลือกไฟล์ CSV จาก LIS ไฟล์เดียว ระบบจะอัปเดตทุก Dashboard ให้</div>
+          <h1 class="ui-heading ui-upload">อัปเดต LIS</h1>
+          <details class="ui-help "><summary>วิธีอัปเดตข้อมูล</summary><div class="ui-help-body">เลือกไฟล์ CSV จาก LIS ไฟล์เดียว ระบบจะอัปเดตทุก Dashboard ให้</div></details>
         </div>
       </div>
 
@@ -248,7 +248,7 @@
           <h3>วางไฟล์ LIS ตรงนี้</h3>
           <p>หรือกดเพื่อเลือกไฟล์ .CSV / .XLSX / .XLS</p>
           <input id="fileInput" type="file" accept=".csv,.xlsx,.xls" hidden />
-          <button class="btn btn-main" type="button">เลือกไฟล์</button>
+          <button class="btn btn-main ui-action ui-upload" type="button">เลือกไฟล์</button>
         </div>
 
         <div class="selected-file-row">
@@ -305,23 +305,23 @@
     <section id="page-admin" class="dashboard-page">
       <div class="simple-page-head mt-2">
         <div>
-          <div class="page-title-with-icon"><img src="icons/menu/users.png" alt="" /><div><h1>จัดการผู้ใช้งาน</h1><div class="page-subline">แก้ไขข้อมูล รีเซ็ตรหัส และเปิด-ปิดสิทธิ์ Minimum Stock</div></div></div>
+          <div class="page-title-with-icon"><img src="icons/menu/users.png" alt="" /><div><h1>จัดการผู้ใช้งาน</h1><details class="ui-help "><summary>วิธีจัดการผู้ใช้</summary><div class="ui-help-body">แก้ไขข้อมูล รีเซ็ตรหัส และเปิด-ปิดสิทธิ์ Minimum Stock</div></details></div></div>
         </div>
         <div class="admin-head-actions">
           <button class="btn btn-main" type="button" onclick="navigateToPageRoute('admin-add', document.getElementById('adminAddUserBtn'))">+ เพิ่มผู้ใช้ใหม่</button>
-          <button id="adminRefreshBtn" class="btn btn-light" type="button">รีเฟรช</button>
+          <button id="adminRefreshBtn" class="btn btn-light ui-action ui-refresh" type="button">รีเฟรช</button>
         </div>
       </div>
       <div class="admin-summary-grid" id="adminSummary"></div>
       <div class="simple-panel mb-3">
-        <div class="panel-heading-row"><div><h3>บัญชีผู้ใช้งาน</h3><div class="small-muted">ปุ่มแก้ไขและรีเซ็ตรหัสอยู่ในรายการเดียวกัน การเปิด/ปิดสิทธิ์จะบันทึกทันที</div></div></div>
+        <div class="panel-heading-row"><div><h3>บัญชีผู้ใช้งาน</h3><div class="small-muted">เปิด/ปิดสิทธิ์มีผลทันที</div><details class="ui-help "><summary>วิธีจัดการบัญชี</summary><div class="ui-help-body">ปุ่มแก้ไขและรีเซ็ตรหัสอยู่ในรายการเดียวกัน</div></details></div></div>
         <div id="adminUsersList" class="admin-users-list"><div class="small-muted">กำลังโหลด...</div></div>
       </div>
     </section>
 
     <section id="page-admin-add" class="dashboard-page">
       <div class="simple-page-head mt-2">
-        <div class="page-title-with-icon"><span class="page-title-user-plus"><img src="icons/menu/users.png" alt="" /></span><div><h1>เพิ่มผู้ใช้งานใหม่</h1><div class="page-subline">สร้างรายชื่อ Staff และกำหนดรหัสชั่วคราวสำหรับ Login ครั้งแรก</div></div></div>
+        <div class="page-title-with-icon"><span class="page-title-user-plus"><img src="icons/menu/users.png" alt="" /></span><div><h1>เพิ่มผู้ใช้งานใหม่</h1><details class="ui-help "><summary>วิธีเพิ่มผู้ใช้</summary><div class="ui-help-body">สร้างรายชื่อ Staff และกำหนดรหัสชั่วคราวสำหรับ Login ครั้งแรก</div></details></div></div>
         <button class="btn btn-light" type="button" onclick="navigateToPageRoute('admin', document.getElementById('adminUsersBtn'))">← กลับรายชื่อ</button>
       </div>
 
@@ -370,10 +370,10 @@
     <section id="page-audit" class="dashboard-page">
       <div class="simple-page-head mt-2">
         <div>
-          <h1>Audit Log</h1>
+          <h1 class="ui-heading ui-history">Audit Log</h1>
           <div class="page-subline">ประวัติการใช้งาน Minimum Stock · เวลาประเทศไทย</div>
         </div>
-        <button id="adminAuditRefreshBtn" class="btn btn-light" type="button">รีเฟรช</button>
+        <button id="adminAuditRefreshBtn" class="btn btn-light ui-action ui-refresh" type="button">รีเฟรช</button>
       </div>
       <div class="simple-panel">
         <div class="audit-filter-bar no-print">
@@ -487,12 +487,12 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="supabase-config.js?v=20261128-v2-9-128-patient-exclusion"></script>
-  <script src="supabase-backend.js?v=20261128-v2-9-128-patient-exclusion"></script>
-  <script src="script.js?v=20261128-v2-9-128-patient-exclusion"></script>
-  <script src="wastage-kpi.js?v=20261128-v2-9-128-patient-exclusion"></script>
-  <script src="cqi-mini.js?v=20261128-v2-9-128-patient-exclusion"></script>
-  <script src="auth.js?v=20261128-v2-9-128-patient-exclusion"></script>
+  <script src="supabase-config.js?v=20261128-v2-9-129-clean-ui"></script>
+  <script src="supabase-backend.js?v=20261128-v2-9-129-clean-ui"></script>
+  <script src="script.js?v=20261128-v2-9-129-clean-ui"></script>
+  <script src="wastage-kpi.js?v=20261128-v2-9-129-clean-ui"></script>
+  <script src="cqi-mini.js?v=20261128-v2-9-129-clean-ui"></script>
+  <script src="auth.js?v=20261128-v2-9-129-clean-ui"></script>
 
 </body>
 </html>
