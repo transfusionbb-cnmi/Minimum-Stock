@@ -4457,3 +4457,19 @@ body { font-size:16px; line-height:1.55; }
 @media screen{body{margin:0}#protectedApp,#protectedApp .app-layout,#protectedApp .trc-class-shell,#protectedApp .trc-class-shell *{box-sizing:border-box}}
 
 @media screen{#page-trc-rare .trc-saving-note{padding:10px 13px;margin:0 0 10px;border-radius:12px;background:#e9f5fb;color:#155d80;font-size:14px;font-weight:700}#page-trc-rare [aria-busy="true"] button:disabled{cursor:wait}}
+
+/* v2.9.134 — inline shared reason picker; no dropdown covering adjacent bags. */
+#page-trc-rare .trc-reason-field{flex:1 1 240px;min-width:0;align-self:flex-start}
+#page-trc-rare .trc-reason-label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:5px}
+#page-trc-rare .trc-reason-label label{flex:0 0 auto;margin:0;font-size:13px;font-weight:700}
+#page-trc-rare .trc-reason-history-toggle{border:0;background:transparent;color:#185c84;font-size:13px;font-weight:700;padding:5px 8px;cursor:pointer;border-radius:8px;min-height:32px}
+#page-trc-rare .trc-reason-history-toggle:hover{background:#e0eff8}
+#page-trc-rare .trc-reason-suggestions{margin-top:6px;padding:6px;background:#fff;border:1px solid #d5e6f0;border-radius:10px;max-height:240px;overflow:auto;overscroll-behavior:contain}
+#page-trc-rare .trc-reason-suggestions[hidden]{display:none!important}
+#page-trc-rare .trc-reason-suggestion-heading{font-size:12px;color:#526c7e;padding:7px 8px;overflow-wrap:anywhere}
+#page-trc-rare .trc-reason-choice{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;width:100%;min-height:42px;padding:8px;border:0;border-top:1px solid #e8eef4;background:#fff;color:#193e58;font:inherit;font-size:13px;cursor:pointer;border-radius:5px}
+#page-trc-rare .trc-reason-choice span{min-width:0;overflow-wrap:anywhere}
+#page-trc-rare .trc-reason-choice small{flex-shrink:0;color:#536d7d;font-size:11px}
+#page-trc-rare .trc-reason-choice:hover,#page-trc-rare .trc-reason-choice:focus-visible{background:#e9f4fb}
+#page-trc-rare .trc-reason-editor>button{align-self:flex-start;margin-top:37px}
+@media(max-width:760px){#page-trc-rare .trc-reason-field{flex-basis:100%}#page-trc-rare .trc-reason-editor>button{margin-top:0;flex:1}}
