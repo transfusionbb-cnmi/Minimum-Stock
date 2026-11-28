@@ -4303,3 +4303,13 @@ body { font-size:16px; line-height:1.55; }
 /* Keep the closed mobile drawer fully off-screen, even without Bootstrap. */
 @media(max-width:768px){.side-menu{box-sizing:border-box;}.side-menu:not(.open){left:-100%;}}
 #page-donation .donation-table{width:100%;}
+
+/* v2.9.130 — reason workflow */
+.trc-row-actions { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+.trc-row-actions .btn { white-space:nowrap; }
+.trc-reason-editor { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; border-top:1px solid #e0eaf1; padding-top:10px; }
+.trc-reason-editor[hidden] { display:none !important; }
+.trc-reason-editor label { flex:1 1 200px; min-width:0; }
+.trc-history-filter { display:flex; align-items:center; gap:8px; margin:8px 0; }
+.trc-history-filter select { width:auto; max-width:75%; }
+@media (max-width: 767px) { .trc-row-actions { grid-column:1/-1; justify-content:flex-start; } .trc-row-actions .btn { flex:1; } }
