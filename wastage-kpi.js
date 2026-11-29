@@ -1,4 +1,4 @@
-/* CNMI Wastage KPI v2.9.123 — status-confirmed expired parent only; family-level one-unit outcome; product filter. */
+/* CNMI Wastage KPI v2.9.140 — annual dashboard summary; existing KPI formulas unchanged. */
 (function () {
   'use strict';
   const GROUPS = [
@@ -532,8 +532,10 @@
     const report=snapshot();
     const years=yearChoices();
     const isAdmin=window.MinimumStockAuthUI?.getCurrentAccess?.()?.role==='admin';
+    // Use the same annual result for the summary cards, section heads and annual table column.
+    const annualByGroup=Object.fromEntries(GROUPS.map(g=>[g.key,annualSummary(report.months[g.key],g)]));
     const sections=GROUPS.filter(g=>state.visibleGroup==='ALL'||g.key===state.visibleGroup).map(g=>{
-      const months=report.months[g.key],at=months[state.month-1],annual=annualSummary(months,g);
+      const months=report.months[g.key],annual=annualByGroup[g.key];
       const makeRows = metrics=>metrics.map(metric=>{
         const isKpi=metric.key==='kpi',isResult=metric.isResult;
         const rowClass=isKpi?'waste-main-row':isResult?'waste-result-row':metric.key==='discrepancy'?'waste-audit-row':'';
@@ -545,7 +547,7 @@
       const needsAudit=months.some(r=>r.covered&&stockRequiresVerification(g.key,r));
       const qaWarning=needsAudit ? `<div class="waste-audit-alert"><strong>ยังไม่รับรองค่า ${html(g.label)} จาก Cache</strong><span>${g.key==='PLATELET'?'ต้องตรวจยอดผลิตเองเฉพาะ 4 ชื่อผลิตภัณฑ์จาก LIS และคงคลังตามวันจริง':'ต้องตรวจรายการคงคลัง Cryo กับ ExpireDate / DateStockOut / Be Transformed ตาม Bag Family'} ก่อนใช้ตัวเลขเป็น KPI ทางการ · ตัวเลขด้านล่างยังแสดงค่าเดิมเพื่อ Audit</span></div>`:'';
       return `<section class="simple-panel waste-section" aria-label="KPI ${html(g.label)}">
-        <div class="waste-section-head"><div><h3>${html(g.label)}</h3><div class="waste-section-subline"><span>${html(g.en)} · เป้าหมาย ≤ ${g.target}%</span>${statusHtml(at,g)}</div></div><div class="waste-kpi-figure"><strong>${at.covered?scalar(at.kpi,true):'—'}</strong></div></div>
+        <div class="waste-section-head"><div><h3>${html(g.label)}</h3><div class="waste-section-subline"><span>${html(g.en)} · รวมปี · เป้าหมาย ≤ ${g.target}%</span>${statusHtml(annual,g)}</div></div><div class="waste-kpi-figure"><strong title="${html(kpiCellTitle(annual,g))}">${annual.covered?scalar(annual.kpi,true):'—'}</strong></div></div>
         <div class="waste-table-scroll" tabindex="0" aria-label="ตารางสถิติรายเดือน ${html(g.label)}"><table class="waste-table"><thead><tr><th>รายการ / หน่วย</th>${months.map((r,i)=>`<th class="${i+1===state.month?'waste-selected':''}">${monthLabel(r.begin)}</th>`).join('')}<th class="waste-annual">รวมปี</th></tr></thead><tbody>${body}</tbody></table></div>
         <details class="waste-detail-panel"><summary>ข้อมูลประกอบ LIS และรายการอื่น ๆ <span>เปิดดูเพิ่มเติม</span></summary>
           <div class="waste-table-scroll"><table class="waste-table waste-extra-table"><thead><tr><th>รายการเพิ่มเติม</th>${months.map(r=>`<th>${monthLabel(r.begin)}</th>`).join('')}<th class="waste-annual">รวมปี</th></tr></thead><tbody>${detailBody}</tbody></table></div>
@@ -561,14 +563,14 @@
     }).join('');
     const warning=report.issues;
     box.innerHTML=`<div class="waste-dashboard">
-      <div class="simple-page-head mt-2"><div><h1 class="ui-heading ui-chart">ประสิทธิภาพการลดความสูญเสีย</h1><details class="ui-help "><summary>ขอบเขต KPI</summary><div class="ui-help-body">สถิติรายเดือน · 4 กลุ่มผลิตภัณฑ์ · นับ Bag family ไม่ซ้ำ</div></details></div>
+      <div class="simple-page-head mt-2"><div><h1 class="ui-heading ui-chart">ประสิทธิภาพการลดความสูญเสีย</h1><details class="ui-help "><summary>ขอบเขต KPI</summary><div class="ui-help-body">สรุป KPI รวมปี · ตารางรายเดือน 4 กลุ่มผลิตภัณฑ์ · นับ Bag family ไม่ซ้ำ · หากข้อมูลไม่ครบปีจะแสดง — ในยอดรวมปี</div></details></div>
         <div class="waste-actions no-print"><button class="btn btn-light ui-action ui-refresh" type="button" onclick="CNMIWastage.retry()">อ่านสรุปล่าสุด</button><button class="btn btn-light ui-action ui-download" type="button" onclick="CNMIWastage.exportExcel()">ส่งออก Excel</button><button class="btn btn-light ui-action ui-print" type="button" onclick="window.print()">พิมพ์ / PDF</button></div></div>
       <div class="simple-panel waste-toolbar no-print"><label>รูปแบบปี <select class="form-select" onchange="CNMIWastage.chooseMode(this.value)"><option value="fiscal" ${state.fiscal?'selected':''}>ปีงบประมาณ (ต.ค.–ก.ย.)</option><option value="calendar" ${!state.fiscal?'selected':''}>ปีปฏิทิน (ม.ค.–ธ.ค.)</option></select></label>
         <label>${state.fiscal?'ปีงบประมาณ':'ปีปฏิทิน'} พ.ศ. <select id="waste-year" class="form-select" onchange="CNMIWastage.chooseYear(this.value)">${years.map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y+543}</option>`).join('')}</select></label>
         <label>เลือกเดือนที่เน้น <select class="form-select" onchange="CNMIWastage.chooseMonth(this.value)">${report.months.RBC.map((r,i)=>`<option value="${i+1}" ${i+1===state.month?'selected':''}>${monthLabel(r.begin)}</option>`).join('')}</select></label></div>
 
       <p class="small-muted">คำนวณล่าสุด ${html(cacheAgeLabel())} · อัปเดตอัตโนมัติหลัง LIS เปลี่ยน</p>
-      <div class="waste-target-grid">${GROUPS.map(g=>{const at=report.months[g.key][state.month-1];return `<div class="waste-target-card"><span>${html(g.label)}</span><strong>${at.covered?scalar(at.kpi,true):'—'}</strong><div><small>เป้าหมาย ≤ ${g.target}%</small>${statusHtml(at,g)}</div></div>`;}).join('')}</div>
+      <div class="waste-target-grid">${GROUPS.map(g=>{const annual=annualByGroup[g.key];return `<div class="waste-target-card"><span>${html(g.label)} · รวมปี</span><strong title="${html(kpiCellTitle(annual,g))}">${annual.covered?scalar(annual.kpi,true):'—'}</strong><div><small>เป้าหมาย ≤ ${g.target}%</small>${statusHtml(annual,g)}</div></div>`;}).join('')}</div>
       <div class="simple-panel waste-toolbar no-print"><label for="waste-group-filter">แสดงตารางผลิตภัณฑ์
         <select id="waste-group-filter" class="form-select" onchange="CNMIWastage.chooseGroup(this.value)"><option value="ALL" ${state.visibleGroup==='ALL'?'selected':''}>ทั้งหมด 4 กลุ่ม</option>
         ${GROUPS.map(g=>`<option value="${g.key}" ${state.visibleGroup===g.key?'selected':''}>${html(g.label)}</option>`).join('')}
