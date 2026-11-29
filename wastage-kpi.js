@@ -1,4 +1,4 @@
-/* CNMI Wastage KPI v2.9.140 — annual dashboard summary; existing KPI formulas unchanged. */
+/* CNMI Wastage KPI v2.9.141 — covered-month cumulative summary; existing KPI formulas unchanged. */
 (function () {
   'use strict';
   const GROUPS = [
@@ -439,6 +439,13 @@
     return result;
   }
   function annualSummary(rows,g) {
+    // Include only fully covered LIS months, never future/partial-month values.
+    const coveredRows=rows.filter(r=>r.covered);
+    const monthCount=coveredRows.length;
+    const firstIndex=rows.findIndex(r=>r.covered);
+    // A gap invalidates a single opening/closing inventory calculation.
+    const contiguous=monthCount>0&&rows.slice(firstIndex,firstIndex+monthCount).every(r=>r.covered);
+    rows=coveredRows;
     const sum=key=>rows.reduce((n,r)=>n+Number(r[key]||0),0);
     const out={};
     for(const metric of metricRows){
@@ -457,10 +464,26 @@
     out.utilization=pct(sum('used'),out.availability);
     out.checkBalance=out.availability-sum('used')-sum('expired')-sum('rejected')-sum('otherDiscard')-sum('estimatedExpiry')-out.ending;
     out.actual=null;out.discrepancy=null;
-    out.covered=rows.every(r=>r.covered);
+    out.covered=contiguous;
+    out.monthCount=monthCount;
+    out.begin=rows[0]?.begin||'';
+    out.end=rows[rows.length-1]?.end||'';
+    if(!out.covered){
+      for(const metric of metricRows)out[metric.key]=null;
+      out.availability=null;
+    }
     out.provisional=rows.some(r=>r.provisional)||out.checkBalance!==0;
     out.result=!out.covered||out.kpi===null?'—':out.kpi<=g.target?'ผ่านเกณฑ์':'ไม่ผ่านเกณฑ์';
     return out;
+  }
+  function annualLabel(annual){
+    if(annual.covered&&annual.monthCount===12)return 'รวมปี';
+    if(!annual.covered)return 'สะสม (ยังไม่มีผล)';
+    return `สะสม ${annual.monthCount}/12 เดือน`;
+  }
+  function annualTitle(annual,g){
+    if(!annual.covered)return annual.monthCount?'ข้อมูล LIS ไม่ต่อเนื่อง จึงยังไม่สรุปยอดสะสม':'ยังไม่มีเดือนที่ LIS ครอบคลุมครบ';
+    return `${annualLabel(annual)} · ${monthLabel(annual.begin)} – ${monthLabel(annual.end)} · ${kpiCellTitle(annual,g)}`;
   }
   function exportReport() {
     if(!state.summary) return;
@@ -473,8 +496,9 @@
       ['อัปเดตหลังนำเข้า','รัน SQL-v2.9.115-03-REFRESH-FY2569.sql (หรือคำสั่งรีเฟรชปีที่เลือก) ใน Supabase SQL Editor'],
       ['สูตร KPI ตามตาราง','สถานะ Expired ของถุงหลักเท่านั้น (1 family / ไม่มีสมาชิก Released,Dedicated) ÷ (Internal CNMI + TRC + Ending Inventory) × 100; Cryo ไม่มี Internal ในตัวหาร'],
       ['สูตร Utilization Rate รายเดือน','Used ÷ (Beginning + Internal + TRC + Other Hospital + Unclassified) × 100'],
-      ['สูตร KPI รวมปี','Expired รวมปี ÷ (Internal รวมปี + TRC รวมปี + คงคลัง ณ สิ้นปี) × 100; Cryo ไม่รวม Internal'],
-      ['สูตร Utilization Rate รวมปี','Used รวมปี ÷ (คงคลังต้นปี + รับเข้าตลอดปีทุกแหล่ง) × 100'],
+      ['สูตร KPI สะสม / รวมปี','Expired สะสม ÷ (Internal สะสม + TRC สะสม + คงคลังสิ้นเดือนล่าสุดที่ครอบคลุม) × 100; Cryo ไม่รวม Internal'],
+      ['สูตร Utilization Rate สะสม / รวมปี','Used สะสม ÷ (คงคลังต้นเดือนแรกที่ครอบคลุม + รับเข้าสะสมทุกแหล่ง) × 100'],
+      ['เงื่อนไขยอดสะสม','รวมเฉพาะเดือนที่ LIS ครอบคลุมครบและต่อเนื่อง; ครบ 12 เดือนจึงแสดงรวมปี; ผลระหว่างปีไม่ใช่ผลปิดปี'],
       ['นิยามคงคลัง','ต้นเดือน = ถุงที่รับเข้าก่อนวันที่ 1 และยังไม่มี Action สิ้นสุดก่อนวันที่ 1; สิ้นเดือน = ยอดหลัง Action เดือนนั้น; ExpireDate ของถุงที่ไม่ Expired เป็นเพียง Stock-only adjustment ไม่นับ KPI'],
       ['สถานะการตรวจสอบ','เกล็ดเลือดและ Cryo ยังต้องยืนยัน Receipt/Stock จาก SQL Cache; ค่า KPI ที่ยังไม่ยืนยันเป็นข้อมูลสำหรับ Audit ไม่ใช่ผลผ่านเกณฑ์'],
       ['ผลิตเกล็ดเลือดภายใน','Leukocyte Depleted Pooled Platelet Concentrate; Single Donor Platelet; Irradiated-Leukocyte Depleted Pooled Platelet Concentrate; Irradiated-Single Donor Platelet เท่านั้น'],
@@ -494,18 +518,18 @@
     for(const g of GROUPS){
       const rows=report.months[g.key];
       const annual=annualSummary(rows,g);
-      const header=['รายการ','เกณฑ์ / บทบาท',...rows.map(r=>monthLabel(r.begin)),'รวมปี'];
+      const header=['รายการ','เกณฑ์ / บทบาท',...rows.map(r=>monthLabel(r.begin)),annualLabel(annual)];
       const body=mainMetricRows.map(metric=>[metric.name,metric.hint,...rows.map(r=>r.covered ? (metric.isResult?resultLabel(r,g):(r[metric.key]??null)):null),metric.isResult?annual.result:(annual.covered?(annual[metric.key]??null):null)]);
       const checks=['ผลตามเกณฑ์ KPI','',...rows.map(r=>resultLabel(r,g)),annual.result];
       const sheet=XLSX.utils.aoa_to_sheet([[`KPI ลดความสูญเสีย ${g.label} • เป้าหมาย ≤ ${g.target}%`],header,...body,checks]);
       sheet['!cols']=[{wch:43},{wch:29},...Array.from({length:12},()=>({wch:15})),{wch:16}];
       XLSX.utils.book_append_sheet(wb,sheet,g.en);
-      const detailRows=detailMetricRows.map(metric=>[metric.name,metric.hint,...rows.map(r=>r.covered?(r[metric.key]??null):null),annual[metric.key]??null]);
+      const detailRows=detailMetricRows.map(metric=>[metric.name,metric.hint,...rows.map(r=>r.covered?(r[metric.key]??null):null),annual.covered?(annual[metric.key]??null):null]);
       const detailSheet=XLSX.utils.aoa_to_sheet([[`ข้อมูลประกอบ LIS • ${g.label}`],header,...detailRows]);
       detailSheet['!cols']=[{wch:43},{wch:29},...Array.from({length:12},()=>({wch:15})),{wch:16}];
       XLSX.utils.book_append_sheet(wb,detailSheet,g.en+' Detail');
     }
-    XLSX.writeFile(wb,`CNMI-Wastage-KPI-${state.fiscal?'FY':'CY'}${state.year+543}-v2.9.123.xlsx`);
+    XLSX.writeFile(wb,`CNMI-Wastage-KPI-${state.fiscal?'FY':'CY'}${state.year+543}-v2.9.141.xlsx`);
   }
   async function saveActual(g) {
     if(state.busy)return;
@@ -541,16 +565,16 @@
         const rowClass=isKpi?'waste-main-row':isResult?'waste-result-row':metric.key==='discrepancy'?'waste-audit-row':'';
         return `<tr class="${rowClass}"><th scope="row"><span>${html(metric.name)}</span>${metric.hint?`<small>${html(metric.hint)}</small>`:''}</th>
           ${months.map((r,i)=>`<td class="${i+1===state.month?'waste-selected':''}"${isKpi?` title="${html(kpiCellTitle(r,g))}"`:''}>${displayMetric(r,metric,g)}</td>`).join('')}
-          <td class="waste-annual"${isKpi?` title="${html(kpiCellTitle(annual,g))}"`:''}>${!annual.covered?'—':scalar(annual[metric.key],metric.percent)}</td></tr>`;
+          <td class="waste-annual"${isKpi?` title="${html(annualTitle(annual,g))}"`:''}>${!annual.covered?'—':scalar(annual[metric.key],metric.percent)}</td></tr>`;
       }).join('');
       const body=makeRows(mainMetricRows),detailBody=makeRows(detailMetricRows);
       const needsAudit=months.some(r=>r.covered&&stockRequiresVerification(g.key,r));
       const qaWarning=needsAudit ? `<div class="waste-audit-alert"><strong>ยังไม่รับรองค่า ${html(g.label)} จาก Cache</strong><span>${g.key==='PLATELET'?'ต้องตรวจยอดผลิตเองเฉพาะ 4 ชื่อผลิตภัณฑ์จาก LIS และคงคลังตามวันจริง':'ต้องตรวจรายการคงคลัง Cryo กับ ExpireDate / DateStockOut / Be Transformed ตาม Bag Family'} ก่อนใช้ตัวเลขเป็น KPI ทางการ · ตัวเลขด้านล่างยังแสดงค่าเดิมเพื่อ Audit</span></div>`:'';
       return `<section class="simple-panel waste-section" aria-label="KPI ${html(g.label)}">
-        <div class="waste-section-head"><div><h3>${html(g.label)}</h3><div class="waste-section-subline"><span>${html(g.en)} · รวมปี · เป้าหมาย ≤ ${g.target}%</span>${statusHtml(annual,g)}</div></div><div class="waste-kpi-figure"><strong title="${html(kpiCellTitle(annual,g))}">${annual.covered?scalar(annual.kpi,true):'—'}</strong></div></div>
-        <div class="waste-table-scroll" tabindex="0" aria-label="ตารางสถิติรายเดือน ${html(g.label)}"><table class="waste-table"><thead><tr><th>รายการ / หน่วย</th>${months.map((r,i)=>`<th class="${i+1===state.month?'waste-selected':''}">${monthLabel(r.begin)}</th>`).join('')}<th class="waste-annual">รวมปี</th></tr></thead><tbody>${body}</tbody></table></div>
+        <div class="waste-section-head"><div><h3>${html(g.label)}</h3><div class="waste-section-subline"><span>${html(g.en)} · ${annualLabel(annual)} · เป้าหมาย ≤ ${g.target}%</span>${statusHtml(annual,g)}</div></div><div class="waste-kpi-figure"><strong title="${html(annualTitle(annual,g))}">${annual.covered?scalar(annual.kpi,true):'—'}</strong></div></div>
+        <div class="waste-table-scroll" tabindex="0" aria-label="ตารางสถิติรายเดือน ${html(g.label)}"><table class="waste-table"><thead><tr><th>รายการ / หน่วย</th>${months.map((r,i)=>`<th class="${i+1===state.month?'waste-selected':''}">${monthLabel(r.begin)}</th>`).join('')}<th class="waste-annual" title="${html(annualTitle(annual,g))}">${annualLabel(annual)}</th></tr></thead><tbody>${body}</tbody></table></div>
         <details class="waste-detail-panel"><summary>ข้อมูลประกอบ LIS และรายการอื่น ๆ <span>เปิดดูเพิ่มเติม</span></summary>
-          <div class="waste-table-scroll"><table class="waste-table waste-extra-table"><thead><tr><th>รายการเพิ่มเติม</th>${months.map(r=>`<th>${monthLabel(r.begin)}</th>`).join('')}<th class="waste-annual">รวมปี</th></tr></thead><tbody>${detailBody}</tbody></table></div>
+          <div class="waste-table-scroll"><table class="waste-table waste-extra-table"><thead><tr><th>รายการเพิ่มเติม</th>${months.map(r=>`<th>${monthLabel(r.begin)}</th>`).join('')}<th class="waste-annual" title="${html(annualTitle(annual,g))}">${annualLabel(annual)}</th></tr></thead><tbody>${detailBody}</tbody></table></div>
           <p>ตัวเลขประกอบ LIS แยกจากการตัดสินผล KPI ตามเป้าหมาย; การบันทึกยอดตรวจนับจริงเป็นคนละขั้นตอน</p>
         </details>
       </section>`;
@@ -563,14 +587,15 @@
     }).join('');
     const warning=report.issues;
     box.innerHTML=`<div class="waste-dashboard">
-      <div class="simple-page-head mt-2"><div><h1 class="ui-heading ui-chart">ประสิทธิภาพการลดความสูญเสีย</h1><details class="ui-help "><summary>ขอบเขต KPI</summary><div class="ui-help-body">สรุป KPI รวมปี · ตารางรายเดือน 4 กลุ่มผลิตภัณฑ์ · นับ Bag family ไม่ซ้ำ · หากข้อมูลไม่ครบปีจะแสดง — ในยอดรวมปี</div></details></div>
+      <div class="simple-page-head mt-2"><div><h1 class="ui-heading ui-chart">ประสิทธิภาพการลดความสูญเสีย</h1><details class="ui-help "><summary>ขอบเขต KPI</summary><div class="ui-help-body">สรุป KPI สะสมเฉพาะเดือนที่ LIS ครอบคลุมครบและต่อเนื่อง · ครบ 12 เดือนแสดงรวมปี · ผลระหว่างปีเทียบเป้าหมายเบื้องต้น · ตารางรายเดือน 4 กลุ่มผลิตภัณฑ์ · นับ Bag family ไม่ซ้ำ</div></details></div>
         <div class="waste-actions no-print"><button class="btn btn-light ui-action ui-refresh" type="button" onclick="CNMIWastage.retry()">อ่านสรุปล่าสุด</button><button class="btn btn-light ui-action ui-download" type="button" onclick="CNMIWastage.exportExcel()">ส่งออก Excel</button><button class="btn btn-light ui-action ui-print" type="button" onclick="window.print()">พิมพ์ / PDF</button></div></div>
       <div class="simple-panel waste-toolbar no-print"><label>รูปแบบปี <select class="form-select" onchange="CNMIWastage.chooseMode(this.value)"><option value="fiscal" ${state.fiscal?'selected':''}>ปีงบประมาณ (ต.ค.–ก.ย.)</option><option value="calendar" ${!state.fiscal?'selected':''}>ปีปฏิทิน (ม.ค.–ธ.ค.)</option></select></label>
         <label>${state.fiscal?'ปีงบประมาณ':'ปีปฏิทิน'} พ.ศ. <select id="waste-year" class="form-select" onchange="CNMIWastage.chooseYear(this.value)">${years.map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y+543}</option>`).join('')}</select></label>
         <label>เลือกเดือนที่เน้น <select class="form-select" onchange="CNMIWastage.chooseMonth(this.value)">${report.months.RBC.map((r,i)=>`<option value="${i+1}" ${i+1===state.month?'selected':''}>${monthLabel(r.begin)}</option>`).join('')}</select></label></div>
 
       <p class="small-muted">คำนวณล่าสุด ${html(cacheAgeLabel())} · อัปเดตอัตโนมัติหลัง LIS เปลี่ยน</p>
-      <div class="waste-target-grid">${GROUPS.map(g=>{const annual=annualByGroup[g.key];return `<div class="waste-target-card"><span>${html(g.label)} · รวมปี</span><strong title="${html(kpiCellTitle(annual,g))}">${annual.covered?scalar(annual.kpi,true):'—'}</strong><div><small>เป้าหมาย ≤ ${g.target}%</small>${statusHtml(annual,g)}</div></div>`;}).join('')}</div>
+      <p class="small-muted">ยอดสะสมใช้เฉพาะเดือนที่ LIS ครอบคลุมครบ · ผลเทียบเป้าหมายระหว่างปีเป็นผลเบื้องต้น ไม่ใช่ผลปิดปี</p>
+      <div class="waste-target-grid">${GROUPS.map(g=>{const annual=annualByGroup[g.key];return `<div class="waste-target-card"><span>${html(g.label)} · ${annualLabel(annual)}</span><strong title="${html(annualTitle(annual,g))}">${annual.covered?scalar(annual.kpi,true):'—'}</strong><div><small>เป้าหมาย ≤ ${g.target}%</small>${statusHtml(annual,g)}</div></div>`;}).join('')}</div>
       <div class="simple-panel waste-toolbar no-print"><label for="waste-group-filter">แสดงตารางผลิตภัณฑ์
         <select id="waste-group-filter" class="form-select" onchange="CNMIWastage.chooseGroup(this.value)"><option value="ALL" ${state.visibleGroup==='ALL'?'selected':''}>ทั้งหมด 4 กลุ่ม</option>
         ${GROUPS.map(g=>`<option value="${g.key}" ${state.visibleGroup===g.key?'selected':''}>${html(g.label)}</option>`).join('')}
