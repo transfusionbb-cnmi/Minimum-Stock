@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "minimum-stock-pwa-v2-9-137-unified-audit";
+const CACHE_NAME = "minimum-stock-pwa-v2-9-139-auto-kpi";
 const APP_SHELL = [
   "./",
   "./index.html",

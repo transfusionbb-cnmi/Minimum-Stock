@@ -146,6 +146,7 @@ const WEB_APP_URL = (window.MINIMUM_STOCK_CONFIG && window.MINIMUM_STOCK_CONFIG.
 
         // หลังบันทึกสำเร็จ ให้ล้าง cache ของ Dashboard แล้วอ่าน snapshot ล่าสุด
         clearMinimumStockLocalCaches({ keepVersion: true });
+        invalidateKpiAfterLis();
         uploadBtn.textContent = "กำลังโหลดข้อมูลล่าสุดจาก Supabase...";
         showStatus("บันทึกสำเร็จ กำลังโหลด snapshot ล่าสุดจาก Supabase", true);
 
@@ -174,7 +175,18 @@ const WEB_APP_URL = (window.MINIMUM_STOCK_CONFIG && window.MINIMUM_STOCK_CONFIG.
 
         const reviewText = Number(validation.issueCount || 0) > 0 ? ` | มี ${validation.issueCount} รายการให้ตรวจสอบในเมนูวิเคราะห์ออกหน่วย` : "";
         await loadLisUploadGuide();
-        showModal("success", "อัปเดตข้อมูลแล้ว", `อ่านข้อมูล ${refreshedData.totalRows} รายการ และอัปเดต Dashboard สำเร็จ${reviewText}`);
+        let kpiNote=" · KPI จะคำนวณตามคิวอัตโนมัติ";
+        try {
+          const d=await MinimumStockBackend.getLatestLisUpload();
+          const end=String(d?.source_end_date||'');
+          const y=Number(end.slice(0,4))+(Number(end.slice(5,7))>=10?1:0);
+          const k=await MinimumStockBackend.getKpiRefreshStatus(y,true);
+          if(k?.status==='ready')kpiNote=" · KPI ปีล่าสุดพร้อมใช้งานแล้ว";
+          else if(k?.status==='retry'||k?.status==='invalid')kpiNote=" · KPI อยู่ระหว่างตรวจสอบ/ลองใหม่ กรุณาแจ้ง Admin หากยังค้าง";
+          else if(k?.status==='no_data')kpiNote=" · ยังไม่พบช่วงข้อมูลสำหรับ KPI กรุณาตรวจสอบ";
+        }catch(e){kpiNote=" · ยังตรวจสถานะ KPI ไม่ได้ กรุณาแจ้ง Admin (LIS บันทึกแล้ว)";}
+        showStatus("อัปเดต LIS สำเร็จ"+kpiNote,true);
+        showModal("success", "อัปเดตข้อมูลแล้ว", `อ่านข้อมูล ${refreshedData.totalRows} รายการ และอัปเดต Dashboard สำเร็จ${reviewText}${kpiNote}`);
 
       } catch (err) {
         showStatus("❌ " + err.message, false);
@@ -229,6 +241,7 @@ const WEB_APP_URL = (window.MINIMUM_STOCK_CONFIG && window.MINIMUM_STOCK_CONFIG.
           }
           await MinimumStockBackend.adminClearAllData();
           clearMinimumStockLocalCaches({ keepVersion: true });
+          invalidateKpiAfterLis();
           currentDashboardData = null;
           currentMobilePlanningData = null;
           currentOutreachAnalysisData = null;
@@ -283,7 +296,7 @@ let currentOutreachTrendYear = new Date().getFullYear();
 let currentOutreachTrendData = null;
 let currentBloodKpiData = null;
 let currentTrcRareData = null;
-const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261128-v2-9-137-unified-audit";
+const APP_VERSION = window.MINIMUM_STOCK_APP_VERSION || "20261129-v2-9-139-auto-kpi";
 const DASHBOARD_CACHE_KEY = `minimumStock.${APP_VERSION}.dashboard.summary`;
 const MOBILE_CACHE_KEY = `minimumStock.${APP_VERSION}.mobile.latest`;
 const EXPIRY_CACHE_KEY = `minimumStock.${APP_VERSION}.expiry.latest`;
@@ -3084,6 +3097,13 @@ const bloodKpiLazyCache = {
   detailRequests: new Set()
 };
 
+function invalidateKpiAfterLis(){
+  for(const k of ['dependency','trend','analysis','familyRows','trcMinimumReview','insights','detailRequests'])bloodKpiLazyCache[k].clear();
+  bloodKpiLazyCache.dashboard=null; bloodKpiLazyCache.bootstrap=null;
+  currentBloodKpiRouteData=null;
+  window.CNMIWastage?.invalidateAfterLis?.();
+}
+
 function getKpiRouteFromHash() {
   const raw = String(window.location.hash || '').replace(/^#\/?/, '');
   if (raw === 'kpi' || raw === 'blood-kpi') return 'utilization';
@@ -4260,6 +4280,7 @@ function renderAlignedWastageKpi({route, yearReports, filters, year}) {
   // Keep the result view quiet. Internal cache reconciliation belongs to Admin.
   const isAdmin = window.MinimumStockAuthUI?.getCurrentAccess?.()?.role === 'admin';
   const latestStale = yearReports.some(item=>item.cacheStale || !Number.isFinite(Date.parse(item.refreshedAt)));
+  const unavailableMonths=yearReports.reduce((n,item)=>n+(item.unavailableMonths||0),0);
   const conflictingSnapshots = yearReports.reduce((n,item)=>n+(item.cacheConflicts||0),0);
   const suppressedOldMonths = yearReports.reduce((n,item)=>n+(item.staleCalendarSuppressed||0),0);
   const outdatedFiscalMonths = yearReports.reduce((n,item)=>n+(item.fiscalNeedsRefresh||0),0);
@@ -4276,7 +4297,9 @@ function renderAlignedWastageKpi({route, yearReports, filters, year}) {
     ? `<details class="simple-panel kpi-admin-audit-panel no-print"><summary>ตรวจสอบข้อมูล (Admin)</summary><ul>${adminAuditNotes}</ul><p>การแสดงผลไม่ใช่การยืนยันว่าข้อมูล LIS ผ่าน Audit แล้ว</p></details>`:'';
   currentBloodKpiRouteData={route,year,yearReports,filters,aligned:true};
   return `${kpiPageHeader(title,'',year,yearReports.map(x=>x.year))}
+    ${unavailableMonths?'<div class="attention-strip" role="status"><strong>บางเดือนยังรอคำนวณ KPI</strong><span> ระบบเว้นช่องที่ยังไม่พร้อม · กลับมาอ่านสรุปใหม่เมื่อคิวเสร็จ</span></div>':''}
     ${requiresVerification?'<div class="kpi-unverified-inline" role="status">ข้อมูลกลุ่มนี้ยังอยู่ระหว่างตรวจสอบ</div>':''}
+    ${latestStale||conflictingSnapshots||suppressedOldMonths?'<div class="attention-strip" role="status"><strong>Cache KPI ยังต้องตรวจสอบ</strong><span> ข้อมูลต่างช่วงปีไม่ตรงกันหรืออาจไม่เป็นปัจจุบัน · ยังไม่ควรใช้สรุปทางการก่อนตรวจสอบ</span></div>':''}
     <div class="kpi-aligned-groups" aria-label="เลือกกลุ่มผลิตภัณฑ์">${groupCards}</div>
     <div class="simple-panel kpi-aligned-focus mb-3">
       <div><span>${isExpiry?'หมดอายุ ÷ (ผลิตภายใน CNMI + กาชาด + คงคลังปลายเดือน)':'จ่ายใช้ ÷ (คงคลังต้นเดือน + รับเข้าทุกแหล่ง)'}</span><strong>${formatRate(latestRate)}</strong><small>${escapeOutreachHtml(selected.label)} · ${escapeOutreachHtml(latestLabel)}</small></div>
@@ -4692,6 +4715,7 @@ async function loadBloodKpiPage(year = null, route = null, options = {}) {
   setKpiTreeState(currentBloodKpiRoute);
   try {
     if ((!options?.apply || options?.filterOnly) && currentBloodKpiRoute !== 'minimum') {
+      bloodKpiLazyCache.bootstrap=null;
       const bootstrap = await ensureBloodKpiBootstrap();
       const preset = bloodKpiFilterSelections.get(currentBloodKpiRoute) || bloodKpiFilterSelections.get('overview') || {};
       box.innerHTML = renderKpiFilterGate(currentBloodKpiRoute, bootstrap, preset);
@@ -4717,6 +4741,7 @@ async function loadBloodKpiPage(year = null, route = null, options = {}) {
     } else if (currentBloodKpiRoute === 'utilization' || currentBloodKpiRoute === 'expiry') {
       const bootstrap=await ensureBloodKpiBootstrap();
       const years=Array.from({length:Math.max(0,meta.endYear-meta.startYear+1)},(_,i)=>meta.startYear+i).filter(y=>y>=2000&&y<=2100);
+      window.CNMIWastage.invalidateAlignedCache();
       const yearReports=await window.CNMIWastage.loadAlignedCalendarYears(years,{
         minDate:bootstrap?.sourceStartDate||bootstrap?.filterOptions?.minDate||'',
         maxDate:bootstrap?.sourceEndDate||bootstrap?.filterOptions?.maxDate||'',

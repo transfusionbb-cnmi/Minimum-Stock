@@ -24,7 +24,7 @@
     const m = String(v ?? '').match(/^(\d{4})-(\d\d)-(\d\d)/);
     if (!m) return '';
     const y=+m[1],mo=+m[2],d=+m[3];
-    return (y>=2000&&y<=2100&&mo>=1&&mo<=12&&d>=1&&d<=31) ? m[0] : '';
+    return (y>=2001&&y<=2099&&mo>=1&&mo<=12&&d>=1&&d<=31) ? m[0] : '';
   };
   // LDPC is NOT LDPPC. Match the whole normalized product name or exact code only.
   // This rule applies to the RECEIPT counter, not to used/expired outcomes.
@@ -255,13 +255,13 @@
   }
   function selected() {
     try {
-      const y=Number(sessionStorage.getItem(KEY));if(y>=2000&&y<=2100)state.year=y;
+      const y=Number(sessionStorage.getItem(KEY));if(Number.isInteger(y)&&y>=2001&&y<=2099)state.year=y;
       // Existing saved year is preserved. New reports default to fiscal years.
       state.fiscal=sessionStorage.getItem(MODE_KEY)!=='calendar';
     }catch(e){}
   }
   function chooseYear(year){
-    const y=Number(year);if(!Number.isInteger(y)||y<2000||y>2100||y===state.year)return;
+    const y=Number(year);if(!Number.isInteger(y)||y<2001||y>2099||y===state.year)return;
     state.year=y;
     try{sessionStorage.setItem(KEY,String(y));}catch(e){}
     loadYear();
@@ -326,14 +326,20 @@
   async function alignedCacheRead(year, fiscal) {
     const key=`${year}:${fiscal?'FY':'CY'}`;
     if (!alignedCache.has(key)) {
-      alignedCache.set(key, MinimumStockBackend.getWastageMonthlySummary(year, fiscal).catch(err=>{
+      alignedCache.set(key, MinimumStockBackend.getWastageMonthlySummary(year, fiscal).then(rows=>{
+        if(!completeSummary(rows,year,fiscal))throw new Error(`Cache KPI ${year+543} ไม่ครบหรือเดือนผิดช่วง`);
+        return rows;
+      }).catch(err=>{
         alignedCache.delete(key); throw err;
       }));
     }
     return alignedCache.get(key);
   }
-  const completeSummary = rows => Array.isArray(rows) && rows.length===48 &&
-    GROUPS.every(g=>rows.filter(r=>r.product_family===g.key).length===12);
+  const completeSummary = (rows,year,fiscal) => {
+    if(!Array.isArray(rows)||rows.length!==48)return false;
+    const expected=periodMonths(year,fiscal);
+    return GROUPS.every(g=>expected.every((start,i)=>rows.filter(r=>r.product_family===g.key&&Number(r.month_no)===i+1&&String(r.month_start||'').slice(0,10)===start).length===1));
+  };
   const refreshedNumber = row => {
     const n=Date.parse(row?.refreshed_at||'');
     return Number.isFinite(n)?n:-Infinity;
@@ -343,7 +349,7 @@
       'expired','rejected','other_discard','ending'].every(k=>Number(a?.[k]||0)===Number(b?.[k]||0));
   }
   async function loadAlignedCalendarYears(years, bounds = {}) {
-    const unique=[...new Set((years||[]).map(Number).filter(y=>Number.isInteger(y)&&y>=2000&&y<=2100))];
+    const unique=[...new Set((years||[]).map(Number).filter(y=>Number.isInteger(y)&&y>=2001&&y<=2099))];
     if(unique.length>10)throw new Error('เลือกเทียบได้สูงสุด 10 ปี');
     const result=await Promise.all(unique.map(async year=>{
       const minDate=bounds.minDate||'', maxDate=bounds.maxDate||'';
@@ -352,17 +358,21 @@
         alignedCacheRead(year,true),  // FY: Oct previous--Sep current
         alignedCacheRead(year+1,true) // next FY: Oct current--Sep next
       ]);
-      const raws=requests.map(r=>r.status==='fulfilled'&&completeSummary(r.value)?r.value:null);
+      const raws=requests.map((r,i)=>r.status==='fulfilled'&&completeSummary(r.value,i===2?year+1:year,i!==0)?r.value:null);
       const [cy,fy,following]=raws;
+      const revisions=new Set(raws.filter(Boolean).flatMap(rows=>rows.map(r=>r.kpi_revision)));
+      if(revisions.size>1)throw new Error('LIS มีการอัปเดตระหว่างโหลด KPI กรุณาลองอีกครั้ง');
       if(!cy&&!fy&&!following){
-        throw new Error(`ไม่มี Cache KPI ปี ${year+543} ที่ครบ 48 แถว กรุณาตรวจข้อมูลใน Supabase`);
+        const errors=requests.filter(r=>r.status==='rejected').map(r=>r.reason);
+        const relevant=errors.find(e=>e.kpiStatus!=='no_data')||errors[0];
+        throw new Error(`ปี ${year+543}: ${relevant?.message||'ยังไม่มีสรุป KPI'}`);
       }
       const cr=cy?reportFromSummary(cy,year,[],maxDate,minDate,false):null;
       const fr=fy?reportFromSummary(fy,year,[],maxDate,minDate,true):null;
       const nr=following?reportFromSummary(following,year+1,[],maxDate,minDate,true):null;
       const empty=reportFromSummary([],year,[],maxDate,minDate,false);
       const report={year,fiscal:false,months:{},issues:fr?.issues||cr?.issues||nr?.issues||{},familyCount:fr?.familyCount||cr?.familyCount||nr?.familyCount||0};
-      let cacheConflicts=0, staleCalendarSuppressed=0, calendarFallbacks=0, fiscalNeedsRefresh=0;
+      let cacheConflicts=0, staleCalendarSuppressed=0, calendarFallbacks=0, fiscalNeedsRefresh=0, unavailableMonths=0;
       // A CY-only month from a snapshot older than any FY contributing to this
       // year cannot be called current, even if the CY snapshot has 48 rows.
       const latestFiscalStamp=Math.max(...[fy,following].filter(Boolean).flatMap(rows=>rows.map(refreshedNumber)),-Infinity);
@@ -384,15 +394,16 @@
           // correct; surface that divergence rather than switching sources.
           if(fRow) {
             selected=fValue;origin=fRow;
-            if(cRow&&refreshedNumber(cRow)>refreshedNumber(fRow)) fiscalNeedsRefresh++;
+            if(cRow&&cRow.kpi_revision!==fRow.kpi_revision) fiscalNeedsRefresh++;
           } else if(cRow) {
-            if(latestFiscalStamp>-Infinity && refreshedNumber(cRow)<latestFiscalStamp){
+            if(!cRow.kpi_revision && latestFiscalStamp>-Infinity && refreshedNumber(cRow)<latestFiscalStamp){
               staleCalendarSuppressed++;
             } else {
               selected=cValue;origin=cRow;calendarFallbacks++;
             }
           }
           if(origin)usedSourceRows.push(origin);
+          else if(empty.months[g.key][i].covered)unavailableMonths++;
           // Preserve missing months as unknown rather than showing stale
           // stock balances or inventing a zero rate.
           return selected?{...selected}:{...empty.months[g.key][i],covered:false,kpi:null,utilization:null};
@@ -400,18 +411,20 @@
       }
       const refreshedAt=usedSourceRows.map(r=>r.refreshed_at).filter(Boolean).sort()[0]||'';
       return {
-        year,report,refreshedAt,cacheConflicts,staleCalendarSuppressed,calendarFallbacks,fiscalNeedsRefresh,
-        cacheStale: (!!bounds.latestUploadedAt&&!!refreshedAt&&Date.parse(refreshedAt)<Date.parse(bounds.latestUploadedAt)) || calendarFallbacks>0 || fiscalNeedsRefresh>0,
+        year,report,refreshedAt,cacheConflicts,staleCalendarSuppressed,calendarFallbacks,fiscalNeedsRefresh,unavailableMonths,revision:[...revisions][0],
+        cacheStale: cacheConflicts>0 || staleCalendarSuppressed>0 || fiscalNeedsRefresh>0,
         ldpcReceiptVerified:usedSourceRows.length>0&&usedSourceRows.every(r=>r.ldpc_receipts_excluded===true),
         plateletFourTypesVerified:usedSourceRows.length>0&&usedSourceRows.every(r=>r.platelet_internal_four_types_verified===true),
         stockLedgerVerified:usedSourceRows.length>0&&usedSourceRows.every(r=>r.inventory_ledger_verified===true)
       };
     }));
+    if(new Set(result.map(r=>r.revision)).size>1)throw new Error('LIS มีการอัปเดตระหว่างโหลด KPI กรุณาลองอีกครั้ง');
     return result.sort((a,b)=>a.year-b.year);
   }
   function invalidateAlignedCache() { alignedCache.clear(); }
   function cacheRefreshedAt(){return state.summary?.[0]?.refreshed_at || '';}
   function cacheIsStale(){
+    if(state.summary?.every(r=>r.kpi_revision))return false;
     const refreshed=Date.parse(cacheRefreshedAt()),uploaded=Date.parse(state.latest?.created_at||'');
     return Number.isFinite(refreshed)&&Number.isFinite(uploaded)&&uploaded>refreshed;
   }
@@ -516,8 +529,8 @@
   }
   function render(){
     const box=document.getElementById('bloodKpiDashboard');if(!box||!state.summary||currentBloodKpiRoute!=='wastage')return;
-    const report=snapshot(),minYear=Number((state.minDate||'').slice(0,4))||state.year,maxYear=Math.max(Number((state.maxDate||'').slice(0,4))+(state.fiscal&&Number((state.maxDate||'').slice(5,7))>=10?1:0)||state.year,state.year,new Date().getFullYear());
-    const years=Array.from({length:Math.max(1,maxYear-minYear+1)},(_,i)=>minYear+i).filter(y=>y>=2000&&y<=2100);
+    const report=snapshot();
+    const years=yearChoices();
     const isAdmin=window.MinimumStockAuthUI?.getCurrentAccess?.()?.role==='admin';
     const sections=GROUPS.filter(g=>state.visibleGroup==='ALL'||g.key===state.visibleGroup).map(g=>{
       const months=report.months[g.key],at=months[state.month-1],annual=annualSummary(months,g);
@@ -554,6 +567,7 @@
         <label>${state.fiscal?'ปีงบประมาณ':'ปีปฏิทิน'} พ.ศ. <select id="waste-year" class="form-select" onchange="CNMIWastage.chooseYear(this.value)">${years.map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y+543}</option>`).join('')}</select></label>
         <label>เลือกเดือนที่เน้น <select class="form-select" onchange="CNMIWastage.chooseMonth(this.value)">${report.months.RBC.map((r,i)=>`<option value="${i+1}" ${i+1===state.month?'selected':''}>${monthLabel(r.begin)}</option>`).join('')}</select></label></div>
 
+      <p class="small-muted">คำนวณล่าสุด ${html(cacheAgeLabel())} · อัปเดตอัตโนมัติหลัง LIS เปลี่ยน</p>
       <div class="waste-target-grid">${GROUPS.map(g=>{const at=report.months[g.key][state.month-1];return `<div class="waste-target-card"><span>${html(g.label)}</span><strong>${at.covered?scalar(at.kpi,true):'—'}</strong><div><small>เป้าหมาย ≤ ${g.target}%</small>${statusHtml(at,g)}</div></div>`;}).join('')}</div>
       <div class="simple-panel waste-toolbar no-print"><label for="waste-group-filter">แสดงตารางผลิตภัณฑ์
         <select id="waste-group-filter" class="form-select" onchange="CNMIWastage.chooseGroup(this.value)"><option value="ALL" ${state.visibleGroup==='ALL'?'selected':''}>ทั้งหมด 4 กลุ่ม</option>
@@ -574,39 +588,60 @@
       </details>`:''}
     </div>`;
   }
+  function yearChoices(){
+    const min=Number(String(state.minDate||'').slice(0,4))||state.year;
+    const maxDate=String(state.maxDate||'');
+    const max=(Number(maxDate.slice(0,4))||initialYear)+(state.fiscal&&Number(maxDate.slice(5,7))>=10?1:0);
+    const lo=Math.max(2001,Math.min(min,state.year,initialYear));
+    const hi=Math.min(2099,Math.max(max,state.year,initialYear));
+    return Array.from({length:hi-lo+1},(_,i)=>lo+i);
+  }
+  function renderLoadError(message){
+    const options=yearChoices().map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y+543}</option>`).join('');
+    return `<div class="simple-page-head mt-2"><h1 class="ui-heading ui-chart">ประสิทธิภาพการลดความสูญเสีย</h1></div>
+    <div class="simple-panel waste-toolbar no-print"><label>รูปแบบปี <select class="form-select" onchange="CNMIWastage.chooseMode(this.value)"><option value="fiscal" ${state.fiscal?'selected':''}>ปีงบประมาณ (ต.ค.–ก.ย.)</option><option value="calendar" ${!state.fiscal?'selected':''}>ปีปฏิทิน (ม.ค.–ธ.ค.)</option></select></label>
+    <label>ปี พ.ศ. <select class="form-select" id="waste-year" onchange="CNMIWastage.chooseYear(this.value)">${options}</select></label></div>
+    <div class="simple-panel" role="status"><h3>ยังไม่สามารถแสดง KPI ช่วงนี้ได้</h3><p>${html(message)}</p><p>เลือกปีอื่นได้ทันที · ระบบไม่ใช้ผลเก่าระหว่างรอคำนวณ</p><button class="btn btn-light ui-action ui-refresh" onclick="CNMIWastage.retry()">ลองอีกครั้ง</button></div>`;
+  }
   async function loadYear(){
     const box=document.getElementById('bloodKpiDashboard');
     if(!box||currentBloodKpiRoute!=='wastage')return;
     const request=++state.request;
     state.summary=null;
-    box.innerHTML=`<div class="simple-panel">กำลังอ่านสรุป KPI ${state.fiscal?'ปีงบประมาณ':'ปีปฏิทิน'} ${state.year+543} จาก Cache ใน Supabase...</div>`;
+    box.innerHTML=`<div class="simple-panel">กำลังตรวจสถานะและอ่าน KPI ${state.fiscal?'ปีงบประมาณ':'ปีปฏิทิน'} ${state.year+543} จาก Supabase...</div>`;
     try {
       const [summary,actual]=await Promise.all([
         MinimumStockBackend.getWastageMonthlySummary(state.year,state.fiscal),
         MinimumStockBackend.getWastageActualStock(state.year,state.fiscal)
       ]);
       if(request!==state.request||currentBloodKpiRoute!=='wastage'||!box.isConnected)return;
-      if(!Array.isArray(summary)||summary.length!==48)throw new Error(`ยังไม่มีสรุป KPI ปี${state.fiscal?'งบประมาณ':'ปฏิทิน'} ${state.year+543} ใน Cache หรือไม่มีสิทธิ์อ่านข้อมูล: กรุณารัน SQL รีเฟรชปีนี้บน Supabase SQL Editor (ใช้ปี ค.ศ. ${state.year})`);
+      if(!completeSummary(summary,state.year,state.fiscal))throw new Error(`Cache KPI ปี ${state.year+543} ไม่ครบ 48 แถวที่ตรงกับเดือนและผลิตภัณฑ์ กรุณาให้ Admin ตรวจสอบ Cache ใน Supabase`);
       state.summary=summary;state.actual=actual.rows;state.schemaReady=actual.schemaReady;
       render();
     }catch(err){
       if(request!==state.request||currentBloodKpiRoute!=='wastage')return;
-      box.innerHTML=`<div class="simple-panel"><h3>ยังไม่สามารถแสดง KPI ได้</h3><p>${html(err.message)}</p><button class="btn btn-light" onclick="CNMIWastage.retry()">ลองอีกครั้ง</button></div>`;
+      box.innerHTML=renderLoadError(err.message);
     }
   }
   async function load() {
     const box=document.getElementById('bloodKpiDashboard');if(!box||currentBloodKpiRoute!=='wastage')return;
-    if(state.summary){await loadYear();return;} // Refresh when revisiting this route after a SQL cache rebuild.
     const request=++state.request;
     box.innerHTML='<div class="simple-panel">กำลังตรวจสอบช่วงข้อมูล LIS...</div>';
     try {
       if(!state.initialized){selected();state.initialized=true;}
-      if(!state.minDate&&!state.maxDate){
+      {
+        const firstLoad=!state.minDate&&!state.maxDate;
         const bootstrap=await MinimumStockBackend.getOutreachFilterBootstrap();
         if(request!==state.request||currentBloodKpiRoute!=='wastage')return;
         state.latest=bootstrap?.latestUpload||await MinimumStockBackend.getLatestLisUpload();
         state.minDate=bootstrap?.sourceStartDate||bootstrap?.filterOptions?.minDate||null;
         state.maxDate=bootstrap?.sourceEndDate||bootstrap?.filterOptions?.maxDate||null;
+        const latestDate=ymd(state.latest?.source_end_date)||ymd(state.maxDate);
+        if(latestDate && (!state.maxDate || latestDate>state.maxDate))state.maxDate=latestDate;
+        let savedYear=false;try{const sy=Number(sessionStorage.getItem(KEY));savedYear=Number.isInteger(sy)&&sy>=2001&&sy<=2099;}catch(e){}
+        if(firstLoad && latestDate && !savedYear) {
+          state.year=Number(latestDate.slice(0,4))+(state.fiscal&&Number(latestDate.slice(5,7))>=10?1:0);
+        }
         if(!state.minDate&&!state.maxDate){box.innerHTML='<div class="simple-panel">ไม่มีฐาน LIS กรุณาอัปโหลด LIS ก่อน</div>';return;}
       }
       if(request!==state.request||currentBloodKpiRoute!=='wastage')return;
@@ -616,6 +651,7 @@
         box.innerHTML=`<div class="simple-panel"><h3>ไม่สามารถอ่านข้อมูล LIS</h3><p>${html(err.message)}</p><button class="btn btn-light" onclick="CNMIWastage.retry()">ลองอีกครั้ง</button></div>`;
     }
   }
-  function retry(){state.summary=null;state.actual=[];state.minDate=null;state.maxDate=null;invalidateAlignedCache();load();}
-  window.CNMIWastage={load,chooseYear,chooseMode,chooseMonth,chooseGroup,exportExcel:exportReport,saveActual,retry,loadAlignedCalendarYears,invalidateAlignedCache,_test:{familiesFromRows,sumMonth,buildReport,reportFromSummary,annualSummary,periodMonths,group,outcome,isLdpcReceipt,isSelfMadePlateletReceipt,receiptIsEligibleForFamily,eligibleReceiptRows,stockRequiresVerification}};
+  function invalidateAfterLis(){state.summary=null;state.actual=[];state.minDate=null;state.maxDate=null;state.initialized=false;state.request++;invalidateAlignedCache();}
+  function retry(){state.summary=null;state.actual=[];invalidateAlignedCache();load();}
+  window.CNMIWastage={load,invalidateAfterLis,chooseYear,chooseMode,chooseMonth,chooseGroup,exportExcel:exportReport,saveActual,retry,loadAlignedCalendarYears,invalidateAlignedCache,_test:{familiesFromRows,sumMonth,buildReport,reportFromSummary,annualSummary,periodMonths,group,outcome,isLdpcReceipt,isSelfMadePlateletReceipt,receiptIsEligibleForFamily,eligibleReceiptRows,stockRequiresVerification}};
 })();

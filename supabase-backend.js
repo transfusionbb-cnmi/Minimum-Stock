@@ -3208,25 +3208,31 @@
     return { rows, count: rows.length };
   }
 
-  // v2.9.112 — Cached SELECT-only RPC; full history is rebuilt separately in SQL Editor.
+  // v2.9.139: freshness and data are returned in a single read-only RPC snapshot.
+  async function getKpiRefreshStatus(year, fiscal = true) {
+    if(!isConfigured())throw new Error("ยังไม่ได้เชื่อมต่อ Supabase");
+    const y=Number(year);
+    if(!Number.isInteger(y)||y<2001||y>2099)throw new Error("ปี KPI นอกช่วงที่รองรับ (2001–2099)");
+    const {data,error}=await getClient().rpc("minimum_stock_kpi_status_v29139",{p_year:y,p_fiscal:Boolean(fiscal)});
+    if(error)throw new Error("ตรวจสถานะ KPI ไม่สำเร็จ: "+error.message);
+    return data;
+  }
   async function getWastageMonthlySummary(year, fiscal = true) {
     if (!isConfigured()) throw new Error("รายงาน Wastage ต้องเชื่อมต่อ Supabase");
-    const y = Number(year);
-    if (!Number.isInteger(y) || y < 2000 || y > 2100) throw new Error("ปีไม่ถูกต้อง");
-    const { data, error } = await getClient().rpc("minimum_stock_wastage_monthly_v29112", { p_year: y, p_fiscal: Boolean(fiscal) });
-    if (error) {
-      if (/PGRST202|42883|Could not find the function|does not exist|schema cache/i.test(String(error.code || '') + ' ' + String(error.message || ''))) {
-        throw new Error("ต้องติดตั้งสรุป KPI แบบ Cache บน Supabase: รัน SQL-v2.9.112-01-INSTALL-CACHE.sql แล้ว SQL-v2.9.112-02-REFRESH-FY2569.sql ตามลำดับ");
-      }
-      if (/statement timeout|canceling statement due to statement timeout/i.test(String(error.message || ""))) {
-        throw new Error("คำสั่งอ่านสรุป Cache ใช้เวลานานผิดปกติ โปรดตรวจสอบ Supabase และสิทธิ์ข้อมูล");
-      }
-      if (/read-only transaction|cannot execute UPDATE/i.test(String(error.message || ""))) {
-        throw new Error("ฟังก์ชันอ่าน Cache ไม่ควรมีคำสั่ง UPDATE กรุณารัน SQL ติดตั้ง v2.9.112 และรีโหลดเว็บ");
-      }
-      throw new Error("สรุป KPI จาก Supabase ไม่สำเร็จ: " + error.message);
+    const y=Number(year);
+    if(!Number.isInteger(y)||y<2001||y>2099)throw new Error("ปี KPI นอกช่วงที่รองรับ (2001–2099)");
+    const {data,error}=await getClient().rpc("minimum_stock_kpi_read_v29139",{p_year:y,p_fiscal:Boolean(fiscal)});
+    if(error) {
+      if(/PGRST202|42883|Could not find the function|schema cache/i.test(String(error.code||'')+' '+String(error.message||'')))
+        throw new Error("กรุณาให้ Admin ติดตั้ง SQL v2.9.139 ระบบคำนวณ KPI อัตโนมัติ");
+      throw new Error("อ่าน KPI ไม่สำเร็จ: "+error.message);
     }
-    return data || [];
+    if(data?.status!=="ready" || !Array.isArray(data.rows) || data.rows.length!==48) {
+      const messages={pending:"กำลังรอคำนวณ KPI จาก LIS ล่าสุด · ระบบจะคำนวณตามคิวอัตโนมัติ",retry:"คำนวณ KPI ยังไม่สำเร็จ · ระบบจะลองใหม่อัตโนมัติ กรุณาแจ้ง Admin หากยังค้าง",no_data:"ยังไม่มีข้อมูล LIS ในช่วงปีที่เลือก",invalid:"ผลสรุป KPI ไม่ครบหรือไม่มีสิทธิ์อ่านข้อมูล กรุณาแจ้ง Admin"};
+      const err=new Error(messages[data?.status]||"ผลสรุป KPI ไม่สมบูรณ์ กรุณาแจ้ง Admin");
+      err.kpiStatus=data?.status||"invalid"; throw err;
+    }
+    return data.rows.map(r=>({...r,kpi_revision:String(data.revision)}));
   }
 
   // A separately recorded actual count is necessary for an honest discrepancy.
@@ -3792,6 +3798,7 @@
     getOutreachRows,
     getLatestLisUpload,
     getWastageMonthlySummary,
+    getKpiRefreshStatus,
     getWastageActualStock,
     saveWastageActualStock,
     adminClearAllData,
